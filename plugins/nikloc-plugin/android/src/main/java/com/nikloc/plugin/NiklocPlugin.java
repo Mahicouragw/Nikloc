@@ -9,7 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -56,6 +59,11 @@ import com.getcapacitor.PermissionState;
                 @Permission(
                         alias = "microphone",
                         strings = { android.Manifest.permission.RECORD_AUDIO }
+                ),
+                // Emergency SMS to trusted contacts (opt-in; the user arms it).
+                @Permission(
+                        alias = "sms",
+                        strings = { android.Manifest.permission.SEND_SMS }
                 )
         }
 )
@@ -310,12 +318,253 @@ public class NiklocPlugin extends Plugin {
     }
 
     // =====================================================================
+    // Silent alarm (max volume, looping, vibration)
+    // =====================================================================
+    @PluginMethod
+    public void startAlarm(PluginCall call) {
+        String kind = call.getString("kind", "alarm");
+        boolean forceVolume = call.getBoolean("forceMaxVolume", true);
+        boolean vibrate = call.getBoolean("vibrate", true);
+
+        boolean started = alarm().start(kind, forceVolume, vibrate);
+
+        JSObject ret = new JSObject();
+        ret.put("ok", started);
+        ret.put("volumeForced", forceVolume);
+        if (alarm().lastError != null) ret.put("warning", alarm().lastError);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopAlarm(PluginCall call) {
+        alarm().stop();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void isAlarmPlaying(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("playing", alarm().isRunning());
+        call.resolve(ret);
+    }
+
+    // =====================================================================
+    // Panic sensor (shake / snatch) — power button is NOT interceptable
+    // =====================================================================
+    @PluginMethod
+    public void startPanicDetection(PluginCall call) {
+        Double thr = call.getDouble("threshold", (double) 18f);
+        Integer cooldown = call.getInt("cooldownMs", 8000);
+
+        if (panicSensor == null) {
+            panicSensor = new PanicSensor(
+                    getContext(),
+                    source -> {
+                        JSObject data = new JSObject();
+                        data.put("source", source);
+                        data.put("at", System.currentTimeMillis());
+                        notifyListeners("panicTriggered", data);
+                    },
+                    thr == null ? 18f : thr.floatValue(),
+                    cooldown == null ? 8000L : cooldown.longValue());
+        }
+
+        boolean ok = panicSensor.start();
+        JSObject ret = new JSObject();
+        ret.put("ok", ok);
+        ret.put("sensorAvailable", ok);
+        ret.put("note", ok
+                ? "Shake 3 times to trigger the panic alert."
+                : "No accelerometer on this device.");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopPanicDetection(PluginCall call) {
+        if (panicSensor != null) panicSensor.stop();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    // =====================================================================
+    // Emergency SMS (numbers come from NATIVE prefs, never from the page)
+    // =====================================================================
+    @PluginMethod
+    public void configureEmergencyContacts(PluginCall call) {
+        Boolean armed = call.getBoolean("armed");
+        String numbers = call.getString("numbers", "");
+
+        if (armed != null) NiklocSmsReceiver.setArmed(getContext(), armed);
+        if (numbers != null) NiklocSmsReceiver.setContacts(getContext(), numbers);
+
+        JSObject ret = new JSObject();
+        ret.put("armed", NiklocSmsReceiver.isArmed(getContext()));
+        ret.put("smsPermission", getPermissionState("sms").toString());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void sendEmergencySms(PluginCall call) {
+        if (getPermissionState("sms") != PermissionState.GRANTED) {
+            requestPermissionForAlias("sms", call, "smsPermissionCallback");
+            return;
+        }
+        doSendEmergencySms(call);
+    }
+
+    @PermissionCallback
+    private void smsPermissionCallback(PluginCall call) {
+        if (getPermissionState("sms") == PermissionState.GRANTED) {
+            doSendEmergencySms(call);
+        } else {
+            call.reject("SMS permission denied. Configure an alert endpoint instead.",
+                    "PERMISSION_DENIED");
+        }
+    }
+
+    private void doSendEmergencySms(PluginCall call) {
+        if (!NiklocSmsReceiver.isArmed(getContext())) {
+            call.reject("Emergency messaging is not armed.", "NOT_ARMED");
+            return;
+        }
+
+        final PluginCall savedCall = call;
+        final String message = call.getString("message", "Nikloc emergency alert.");
+        final String kind = call.getString("kind", "distress");
+
+        NiklocSmsReceiver.pendingSink = (ok, detail) -> {
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("detail", detail);
+            if (ok) savedCall.resolve(ret);
+            else savedCall.reject(detail, "SMS_FAILED");
+        };
+
+        try {
+            Intent intent = new Intent(getContext(), NiklocSmsReceiver.class);
+            intent.setAction(NiklocSmsReceiver.ACTION_SEND_SOS);
+            intent.putExtra(NiklocSmsReceiver.EXTRA_KIND, kind);
+            intent.putExtra(NiklocSmsReceiver.EXTRA_MESSAGE, message);
+            getContext().sendBroadcast(intent);
+        } catch (Exception e) {
+            NiklocSmsReceiver.pendingSink = null;
+            call.reject("Could not start SMS send: " + e.getMessage());
+        }
+    }
+
+    // =====================================================================
+    // Security / lock-screen posture (Power-Off & network protection)
+    // =====================================================================
+    @PluginMethod
+    public void getSecurityPosture(PluginCall call) {
+        JSObject ret = new JSObject();
+
+        // Device credential (PIN/pattern/password) configured on the DEVICE.
+        KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+        boolean secure = km != null && km.isDeviceSecure();
+
+        // Nikloc as device admin (needed for lockNow + policy queries).
+        DevicePolicyManager dpm = dpm();
+        boolean admin = dpm != null && dpm.isAdminActive(adminComponent());
+
+        // Whether the OEM exposes a power-key shortcut for any app.
+        boolean powerShortcut = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
+
+        ret.put("deviceSecure", secure);
+        ret.put("deviceAdminActive", admin);
+        ret.put("powerKeyShortcutSupported", powerShortcut);
+        ret.put("canBlockPowerMenu", false); // no public Android API (see README)
+        ret.put("note",
+                "Android does not let apps block the power menu or the quick-settings "
+                + "toggles from the lock screen. Nikloc can lock the device and detect "
+                + "attempts, but blocking requires an OEM/enterprise MDM policy.");
+        call.resolve(ret);
+    }
+
+    /**
+     * Best-effort "require authentication before the device is usable again".
+     * Sets the maximum screen-off timeout so the device locks quickly.
+     * Requires device admin.
+     */
+    @PluginMethod
+    public void enforceQuickLock(PluginCall call) {
+        DevicePolicyManager dpm = dpm();
+        if (dpm == null || !dpm.isAdminActive(adminComponent())) {
+            call.reject("Device Admin must be enabled first.", "NOT_ADMIN");
+            return;
+        }
+        Integer seconds = call.getInt("timeoutSeconds", 15);
+        try {
+            dpm.setMaximumTimeToLock(adminComponent(), Math.max(0, seconds == null ? 15 : seconds) * 1000L);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("timeoutSeconds", seconds);
+            call.resolve(ret);
+        } catch (SecurityException se) {
+            call.reject("Device policy rejected the change: " + se.getMessage(), "POLICY_DENIED");
+        }
+    }
+
+    /** Open the system's app-details screen so the user can grant a permission. */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (ActivityNotFoundException e) {
+            call.reject("Could not open app settings: " + e.getMessage());
+        }
+    }
+
+    // =====================================================================
+    // Fake call — brings the app to the front over the lockscreen so the
+    // in-app incoming-call screen is what a bystander sees.
+    // =====================================================================
+    @PluginMethod
+    public void showFakeCallOverlay(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No active activity.", "NO_ACTIVITY");
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                activity.setShowWhenLocked(true);
+                activity.setTurnScreenOn(true);
+            }
+            Intent intent = new Intent(getContext(), activity.getClass());
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not show fake call: " + e.getMessage());
+        }
+    }
+
+    // =====================================================================
     // Speech recognition (voice commands) — WebView has no Web Speech API on
     // Android, so the native plugin reproduces it with SpeechRecognizer.
     // Mirrors the web contract: { transcript, confidence, isFinal }.
     // =====================================================================
     private SpeechRecognizer recognizer;
     private PluginCall pendingSpeechCall;
+
+    // ---- Silent alarm / panic sensor (lazily created) --------------------
+    private NiklocAlarmPlayer alarmPlayer;
+    private PanicSensor panicSensor;
+
+    private NiklocAlarmPlayer alarm() {
+        if (alarmPlayer == null) alarmPlayer = new NiklocAlarmPlayer(getContext());
+        return alarmPlayer;
+    }
 
     @PluginMethod
     public void startSpeechRecognition(PluginCall call) {
@@ -488,6 +737,18 @@ public class NiklocPlugin extends Plugin {
             if (recognizer != null) {
                 recognizer.destroy();
                 recognizer = null;
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (panicSensor != null) {
+                panicSensor.stop();
+                panicSensor = null;
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (alarmPlayer != null) {
+                alarmPlayer.stop();
+                alarmPlayer = null;
             }
         } catch (Exception ignored) {}
         super.handleOnDestroy();

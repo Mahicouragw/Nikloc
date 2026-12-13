@@ -14,6 +14,13 @@ import { VoiceService } from './services/voice.js';
 import { ScreenLockService } from './services/screenlock.js';
 import { AppLockService } from './services/applock.js';
 import { CommandRouter } from './services/command-router.js';
+import { LockGate } from './services/lockgate.js';
+import { CredentialService } from './services/credential.js';
+import { RecoveryService } from './services/recovery.js';
+import { EmergencyService } from './services/emergency.js';
+import { DuressService } from './services/duress.js';
+import { FakeCallService } from './services/fakecall.js';
+import { LockScreen } from './lockscreen.js';
 import { $, $$, el, toast, uid } from './utils.js';
 import { isNativePlatform, callPlugin, getPlugin } from './capacitor.js';
 
@@ -22,8 +29,23 @@ const state = {
   profiles: [],          // enrolled voice profiles
   voiceLock: false,
   listening: false,
-  abort: null
+  abort: null,
+  decoy: false,          // decoy surface is showing
+  enrollingPattern: null // pending pattern capture ('main' | 'decoy' | 'recover')
 };
+
+// Decoy home screen contents: harmless apps only. The real protected-app list
+// is never rendered here.
+const DECOY_APPS = [
+  { icon: '📅', name: 'Calendar' },
+  { icon: '🧮', name: 'Calculator' },
+  { icon: '🌤', name: 'Weather' },
+  { icon: '📝', name: 'Notes' },
+  { icon: '🎵', name: 'Music' },
+  { icon: '📷', name: 'Camera' },
+  { icon: '🗺', name: 'Maps' },
+  { icon: '⚙️', name: 'Settings' }
+];
 
 // ===========================================================================
 // Bootstrap
@@ -33,12 +55,109 @@ async function init() {
   state.voiceLock = Storage.isVoiceLockEnabled();
 
   bindStaticControls();
+  bindSafetyControls();
+  bindAlarmLifecycle();
+  initLockScreen();
   await refreshCapabilities();
   renderAll();
+  renderCredentialCard();
+  renderSafetyCard();
 
-  if (state.profiles.length === 0) {
+  // Restore the panic gesture if the user has it enabled.
+  if (Storage.getDuress().enabled) {
+    DuressService.enableShakeTrigger().catch(() => {});
+  }
+
+  // Lock immediately when a credential exists — the app must never open onto
+  // the dashboard just because localStorage survived a restart.
+  if (LockGate.isConfigured() && !LockGate.isUnlocked()) {
+    $('#dashboard').hidden = true;
+    LockScreen.show();
+  } else if (state.profiles.length === 0) {
     toast('Register your voice to enable Voice Lock.', 'info');
   }
+
+  // Auto-relock on inactivity (touch/keyboard reset the timer).
+  ['pointerdown', 'keydown', 'touchstart'].forEach((evt) =>
+    window.addEventListener(evt, () => LockGate.touch(), { passive: true })
+  );
+  setInterval(() => {
+    if (LockGate.isUnlocked() && !LockGate.isUnlocked()) {
+      // isUnlocked() relocked due to the timeout.
+      onLocked('Session expired');
+    }
+  }, 5000);
+}
+
+// ===========================================================================
+// Lock screen wiring
+// ===========================================================================
+function initLockScreen() {
+  LockScreen.init({
+    onUnlocked: () => {
+      state.decoy = false;
+      $('#decoy-home').hidden = true;
+      $('#dashboard').hidden = false;
+      toast('Unlocked.', 'success');
+      renderAll();
+    },
+    onDecoy: () => enterDecoyMode(),
+    onVoice: () => {
+      LockScreen.hide();
+      voiceUnlock().finally(() => {
+        if (!LockGate.isUnlocked()) LockScreen.show();
+      });
+    }
+  });
+
+  // Forgot-credentials modal actions
+  const verifyBtn = $('#forgot-verify');
+  if (verifyBtn) verifyBtn.addEventListener('click', () => LockScreen.verifyRecovery());
+  const saveBtn = $('#forgot-save');
+  if (saveBtn) saveBtn.addEventListener('click', () => LockScreen.saveRecoveredCredential());
+
+  LockGate.onLockStateChange(({ unlocked }) => {
+    if (!unlocked) $('#dashboard').hidden = true;
+  });
+}
+
+function onLocked(reason) {
+  DuressService.stopTracking?.();
+  LockScreen.show(reason || '');
+  renderAll();
+}
+
+// ===========================================================================
+// Decoy mode
+// ===========================================================================
+function enterDecoyMode() {
+  state.decoy = true;
+  $('#dashboard').hidden = true;
+  $('#decoy-home').hidden = false;
+
+  const grid = $('#decoy-grid');
+  grid.innerHTML = '';
+  DECOY_APPS.forEach((app) => {
+    grid.appendChild(
+      el('div', { class: 'decoy__app' }, [
+        el('span', { text: app.icon }),
+        el('span', { text: app.name })
+      ])
+    );
+  });
+  updateDecoyClock();
+  setInterval(updateDecoyClock, 30000);
+
+  // A decoy unlock is a coercion signal: never announce it, but do let the
+  // owner's trusted contacts know if emergency mode is armed.
+  if (EmergencyService.getSettings().enabled) {
+    EmergencyService.sendAlert('duress', 'decoy credential used').catch(() => {});
+  }
+}
+
+function updateDecoyClock() {
+  const node = $('#decoy-clock');
+  if (node) node.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 // ===========================================================================
@@ -146,6 +265,10 @@ function renderVoiceCard() {
 }
 
 function renderAppList() {
+  // In decoy mode the dashboard is hidden, but guard anyway: real protected-app
+  // names must never be rendered into a surface the decoy can reveal.
+  if (state.decoy) return;
+
   const list = $('#app-list');
   const empty = $('#app-empty');
   list.innerHTML = '';
@@ -293,6 +416,8 @@ async function voiceUnlock() {
 
     if (result.ok) {
       Storage.resetVoiceFailures();
+      LockGate.grantExternal();
+      if (LockScreen.isVisible()) LockScreen.hide();
       toast('Voice verified — unlocked!', 'success');
       setListenFeedback('✅ Voice verified', 'ok');
     } else {
@@ -346,6 +471,12 @@ async function startListening() {
     if (route.action === 'unlock') {
       await voiceUnlock();
     } else if (route.action === 'launch' && route.app) {
+      // The voice command must not bypass the app lock.
+      if (!LockGate.isUnlocked()) {
+        setListenFeedback('🔒 Unlock Nikloc first', 'err');
+        onLocked('Unlock to use voice commands');
+        return;
+      }
       // SECURITY: a recognised command is not enough — the speaker must also be
       // an enrolled voice before a protected app is opened.
       setListenFeedback(`Command matched. Verifying your voice…`, '');
@@ -416,6 +547,19 @@ async function verifySpeakerForProtectedApp(app) {
 // never opened without a successful voice (or biometric) check.
 // ===========================================================================
 async function launchProtectedApp(app) {
+  // Gate 1: the app itself must be unlocked (PIN/pattern/biometric session).
+  // Gate 2: the speaker behind a voice command must be enrolled (below).
+  const gate = await LockGate.requireUnlocked();
+  if (!gate) {
+    onLocked('Unlock to open protected apps');
+    return;
+  }
+  if (gate === 'decoy') {
+    // Decoy surface must never reveal or open a real protected app.
+    toast('That app is not available here.', 'error');
+    return;
+  }
+
   const authorized = await verifySpeakerForProtectedApp(app);
   if (authorized) await launchApp(app);
 }
@@ -574,6 +718,298 @@ async function openAppPicker() {
 }
 
 // ===========================================================================
+// Credential (PIN / pattern) card
+// ===========================================================================
+function renderCredentialCard() {
+  const pill = $('#pin-pill');
+  const badges = $('#cred-badges');
+  if (!pill || !badges) return;
+
+  const hasPin = CredentialService.hasPin();
+  const hasPattern = CredentialService.hasPattern();
+  const hasDecoy = CredentialService.hasDecoy();
+
+  if (hasPin || hasPattern) {
+    pill.textContent = [hasPin ? 'PIN' : null, hasPattern ? 'Pattern' : null]
+      .filter(Boolean).join(' + ');
+    pill.className = 'pill pill--ok';
+  } else {
+    pill.textContent = 'Not set';
+    pill.className = 'pill pill--warn';
+  }
+
+  badges.innerHTML = '';
+  const add = (text, cls = 'pill pill--info') => badges.appendChild(el('span', { class: cls, text }));
+  if (hasPin) add('🔢 6-digit PIN');
+  if (hasPattern) add('〰️ Pattern');
+  if (hasDecoy) add('🎭 Decoy credential', 'pill pill--warn');
+  if (RecoveryService.hasRecovery()) add('🔑 Recovery question');
+
+  const setPinBtn = $('#btn-set-pin');
+  if (setPinBtn) setPinBtn.textContent = hasPin ? 'Change PIN' : 'Set PIN';
+  const setPatBtn = $('#btn-set-pattern');
+  if (setPatBtn) setPatBtn.textContent = hasPattern ? 'Change Pattern' : 'Set Pattern';
+
+  const lockBtn = $('#btn-lock-now');
+  if (lockBtn) lockBtn.disabled = !(hasPin || hasPattern || state.profiles.length > 0);
+}
+
+function promptForPin(title, hint) {
+  // A native prompt is adequate here and avoids inventing a second keypad.
+  const value = window.prompt(`${title}\n${hint || 'Enter exactly 6 digits.'}`, '');
+  if (value == null) return null;
+  return value.trim();
+}
+
+async function setPinFlow() {
+  const pin = promptForPin('Set a 6-digit PIN', 'Choose a PIN that is not 123456 or repeated digits.');
+  if (pin == null) return;
+
+  const confirm = window.prompt('Re-enter the same PIN to confirm:', '');
+  if (confirm == null) return;
+  if (confirm.trim() !== pin) {
+    toast('The two PINs did not match.', 'error');
+    return;
+  }
+
+  const res = await CredentialService.setPin(pin);
+  if (!res.ok) {
+    toast(res.error, 'error');
+    return;
+  }
+  renderCredentialCard();
+  toast('PIN saved. It now locks this app and every protected app.', 'success');
+}
+
+async function setPatternFlow() {
+  // Pattern capture reuses the lock-screen canvas so there is exactly one
+  // drawing implementation: draw once, draw again to confirm, then hash+store.
+  LockScreen.beginPatternCapture(async (seq) => {
+    const res = await CredentialService.setPattern(seq);
+    if (!res.ok) {
+      toast(res.error, 'error');
+      onLocked('');
+      return;
+    }
+    renderCredentialCard();
+    toast('Pattern saved.', 'success');
+    LockGate.lock();
+    onLocked('Pattern saved — unlock to continue');
+  });
+}
+
+async function lockNow() {
+  LockGate.lock();
+  onLocked('Locked');
+  toast('Nikloc locked.', 'info');
+}
+
+// ===========================================================================
+// Safety card (emergency / fake call / decoy / recovery)
+// ===========================================================================
+function renderSafetyCard() {
+  const pill = $('#safety-pill');
+  const badges = $('#safety-badges');
+  if (!pill || !badges) return;
+
+  const duress = Storage.getDuress();
+  const contacts = EmergencyService.getContacts().length;
+  const alarmOn = DuressService.isActive();
+
+  if (alarmOn) {
+    pill.textContent = 'ALARM';
+    pill.className = 'pill pill--warn';
+  } else if (duress.enabled && contacts > 0) {
+    pill.textContent = 'Armed';
+    pill.className = 'pill pill--ok';
+  } else {
+    pill.textContent = 'Off';
+    pill.className = 'pill pill--warn';
+  }
+
+  badges.innerHTML = '';
+  const add = (text, cls = 'pill pill--info') => badges.appendChild(el('span', { class: cls, text }));
+  add(`${contacts} trusted contact${contacts === 1 ? '' : 's'}`);
+  if (duress.alarmEnabled) add('🚨 Shake alarm');
+  if (CredentialService.hasDecoy()) add('🎭 Decoy PIN', 'pill pill--warn');
+  if (RecoveryService.hasRecovery()) add('🔑 Recovery');
+}
+
+async function triggerEmergency() {
+  const duress = Storage.getDuress();
+  const contacts = EmergencyService.getContacts().length;
+
+  toast('Sending emergency alert…', 'info');
+  const event = await DuressService.trigger('button', {
+    notifyContacts: true,
+    sound: duress.alarmEnabled
+  });
+
+  if (contacts === 0 && !CONFIG.alertEndpoint) {
+    toast('No trusted contacts yet — add one in Setup.', 'error');
+  } else if (event.alert && event.alert.delivered) {
+    toast(`Alert sent to ${event.alert.contacts} contact(s).`, 'success');
+  } else {
+    toast('Alert attempted; check Setup for delivery problems.', 'error');
+  }
+  renderSafetyCard();
+  showAlarmBanner();
+}
+
+function showAlarmBanner() {
+  const banner = $('#alarm-banner');
+  if (!banner) return;
+  const event = EmergencyService.lastAlert();
+  const text = $('#alarm-banner-text');
+  if (text) {
+    text.textContent = event && event.delivered
+      ? `Alert sent to ${event.contacts} contact(s).`
+      : 'Alarm running. Add trusted contacts in Setup to send alerts.';
+  }
+  banner.hidden = false;
+}
+
+function hideAlarmBanner() {
+  const banner = $('#alarm-banner');
+  if (banner) banner.hidden = true;
+}
+
+// ===========================================================================
+// Fake call
+// ===========================================================================
+async function startFakeCall() {
+  const res = await FakeCallService.start({});
+  if (!res.ok) {
+    toast(res.error || 'Could not start the fake call.', 'error');
+  }
+}
+
+function bindFakeCallUI() {
+  const screen = $('#fakecall');
+  if (!screen) return;
+
+  window.addEventListener('nikloc:fakecall-pending', (e) => {
+    toast(`Incoming call in ${e.detail.delay}s…`, 'info');
+  });
+
+  window.addEventListener('nikloc:fakecall-incoming', (e) => {
+    $('#fakecall-name').textContent = e.detail.caller;
+    $('#fakecall-label').textContent = 'Incoming call';
+    $('#fakecall-timer').hidden = true;
+    $('#fakecall-actions').hidden = false;
+    $('#fakecall-incontrols').hidden = true;
+    screen.hidden = false;
+  });
+
+  window.addEventListener('nikloc:fakecall-answered', () => {
+    $('#fakecall-label').textContent = 'Ongoing call';
+    $('#fakecall-timer').hidden = false;
+    $('#fakecall-timer').textContent = '00:00';
+    $('#fakecall-actions').hidden = true;
+    $('#fakecall-incontrols').hidden = false;
+  });
+
+  window.addEventListener('nikloc:fakecall-tick', (e) => {
+    $('#fakecall-timer').textContent = e.detail.duration;
+  });
+
+  window.addEventListener('nikloc:fakecall-end', () => {
+    screen.hidden = true;
+  });
+
+  $('#fakecall-answer').addEventListener('click', () => FakeCallService.answer());
+  $('#fakecall-decline').addEventListener('click', () => FakeCallService.decline());
+  $('#fakecall-hangup').addEventListener('click', () => FakeCallService.end('hungup'));
+}
+
+// ===========================================================================
+// Safety / duress bindings
+// ===========================================================================
+function bindSafetyControls() {
+  bindFakeCallUI();
+
+  const setPin = $('#btn-set-pin');
+  if (setPin) setPin.addEventListener('click', setPinFlow);
+
+  const setPat = $('#btn-set-pattern');
+  if (setPat) setPat.addEventListener('click', setPatternFlow);
+
+  const lockBtn = $('#btn-lock-now');
+  if (lockBtn) lockBtn.addEventListener('click', lockNow);
+
+  const emergency = $('#btn-emergency');
+  if (emergency) {
+    // Long-press is deliberate: an emergency alert must not fire on a stray tap.
+    emergency.addEventListener('click', () => toast('Hold the button for 1 second to send an alert.', 'info'));
+    bindHoldToTrigger(emergency, 1000, triggerEmergency);
+  }
+
+  const fake = $('#btn-fakecall');
+  if (fake) fake.addEventListener('click', startFakeCall);
+
+  const setup = $('#btn-safety-settings');
+  if (setup) setup.addEventListener('click', () => { openSettings(); });
+
+  const silence = $('#alarm-silence');
+  if (silence) {
+    bindHoldToTrigger(silence, 800, async () => {
+      const res = await DuressService.silence('biometric');
+      if (res.ok) {
+        hideAlarmBanner();
+        renderSafetyCard();
+        toast('Alarm silenced.', 'success');
+      } else {
+        toast(res.error || 'Verification required.', 'error');
+      }
+    });
+  }
+
+  // Decoy "Lock" button just re-locks.
+  const exit = $('#decoy-exit');
+  if (exit) {
+    exit.addEventListener('click', () => {
+      $('#decoy-home').hidden = true;
+      state.decoy = false;
+      LockGate.lock();
+      onLocked('Locked');
+    });
+  }
+}
+
+/** Fire `fn` only after the user holds the element for `ms` milliseconds. */
+function bindHoldToTrigger(node, ms, fn) {
+  let timer = null;
+  const start = () => {
+    timer = setTimeout(() => {
+      timer = null;
+      fn();
+    }, ms);
+  };
+  const stop = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  node.addEventListener('pointerdown', start);
+  node.addEventListener('pointerup', stop);
+  node.addEventListener('pointerleave', stop);
+  node.addEventListener('pointercancel', stop);
+}
+
+// ===========================================================================
+// Alarm lifecycle
+// ===========================================================================
+function bindAlarmLifecycle() {
+  window.addEventListener('nikloc:alarm-start', () => {
+    showAlarmBanner();
+    renderSafetyCard();
+  });
+  window.addEventListener('nikloc:alarm-stop', () => {
+    hideAlarmBanner();
+    renderSafetyCard();
+  });
+}
+
+// ===========================================================================
 // Settings modal
 // ===========================================================================
 function openSettings() {
@@ -597,15 +1033,239 @@ function openSettings() {
   $('#set-screen-on-close').onchange = (e) => {
     Storage.setSettings({ screenOnClose: e.target.checked });
   };
-  $('#set-reset').onclick = () => {
+
+  bindSettingsSafety();
+  renderSettingsSafety();
+  $('#set-reset').onclick = async () => {
+    if (!window.confirm('Erase every Nikloc credential, voice profile and contact?')) return;
+    await CredentialService.resetAll();
     Storage.clearAll();
+    LockGate.lock();
     state.profiles = [];
     state.voiceLock = false;
     renderAll();
+    renderCredentialCard();
+    renderSafetyCard();
     reflectCapabilities();
     hideModal('#modal-settings');
     toast('All Nikloc data cleared.', 'success');
   };
+}
+
+// ===========================================================================
+// Settings → Safety / decoy / recovery / power-off
+// ===========================================================================
+function bindSettingsSafety() {
+  const duressEnabled = $('#set-duress-enabled');
+  const alarmEnabled = $('#set-alarm-enabled');
+  const shareLocation = $('#set-share-location');
+  const note = $('#set-duress-note');
+
+  const applyDuress = async () => {
+    const enabled = !!duressEnabled.checked;
+    EmergencyService.setSettings({
+      enabled,
+      alarmEnabled: !!alarmEnabled.checked,
+      shareLocation: !!shareLocation.checked
+    });
+
+    if (enabled) {
+      // Ask for the native permissions only when the feature is turned on.
+      const armed = await EmergencyService.syncToNative();
+      if (armed && armed.ok === false && armed.error) {
+        toast('SMS permission not granted — alerts will use the web endpoint only.', 'info');
+      }
+      const shake = await DuressService.enableShakeTrigger();
+      if (!shake.ok) {
+        toast(shake.error || 'Motion sensor unavailable — use the Emergency button.', 'info');
+      }
+      if (note) note.textContent = EmergencyService.consentText();
+    } else {
+      await DuressService.disableShakeTrigger();
+      if (note) note.textContent = 'Emergency alerts are off.';
+    }
+    renderSafetyCard();
+  };
+
+  if (duressEnabled) duressEnabled.onchange = applyDuress;
+  if (alarmEnabled) alarmEnabled.onchange = applyDuress;
+  if (shareLocation) shareLocation.onchange = applyDuress;
+
+  // ---- trusted contacts ------------------------------------------------
+  const addBtn = $('#set-contact-add');
+  if (addBtn) {
+    addBtn.onclick = () => {
+      const name = $('#set-contact-name').value;
+      const phone = $('#set-contact-phone').value;
+      const res = EmergencyService.addContact({ name, phone });
+      if (!res.ok) {
+        toast(res.error, 'error');
+        return;
+      }
+      $('#set-contact-name').value = '';
+      $('#set-contact-phone').value = '';
+      renderContactList();
+      renderSafetyCard();
+      toast(`${res.contact.name} added as a trusted contact.`, 'success');
+    };
+  }
+
+  // ---- decoy -----------------------------------------------------------
+  const decoySave = $('#set-decoy-save');
+  if (decoySave) {
+    decoySave.onclick = async () => {
+      const pin = $('#set-decoy-pin').value.trim();
+      const res = await CredentialService.setDecoyPin(pin);
+      if (!res.ok) {
+        toast(res.error, 'error');
+        return;
+      }
+      $('#set-decoy-pin').value = '';
+      renderCredentialCard();
+      renderSafetyCard();
+      toast('Decoy PIN saved: it opens a harmless home screen.', 'success');
+    };
+  }
+
+  const decoyClear = $('#set-decoy-clear');
+  if (decoyClear) {
+    decoyClear.onclick = async () => {
+      await CredentialService.clearDecoy();
+      renderCredentialCard();
+      renderSafetyCard();
+      toast('Decoy credential removed.', 'info');
+    };
+  }
+
+  // ---- recovery question ----------------------------------------------
+  const recBtn = $('#set-recovery');
+  if (recBtn) {
+    recBtn.onclick = async () => {
+      const questions = RecoveryService.suggestedQuestions();
+      const choice = window.prompt(
+        'Security question — type a number:\n\n' +
+          questions.map((q, i) => `${i + 1}. ${q}`).join('\n') +
+          '\n\n0. Type my own question',
+        '1'
+      );
+      if (choice == null) return;
+
+      let question = questions[Number(choice) - 1];
+      if (choice === '0' || !question) {
+        question = window.prompt('Enter your security question:', '');
+        if (!question) return;
+      }
+
+      const answer = window.prompt(`${question}\n\nYour answer (case-insensitive):`, '');
+      if (answer == null) return;
+
+      const res = await RecoveryService.setQuestion(question, answer);
+      if (!res.ok) {
+        toast(res.error, 'error');
+        return;
+      }
+      renderCredentialCard();
+      renderSafetyCard();
+      renderSettingsSafety();
+      toast('Recovery question saved.', 'success');
+    };
+  }
+
+  // ---- power-off / lock posture ---------------------------------------
+  const enforce = $('#set-enforce-lock');
+  if (enforce) {
+    enforce.onclick = async () => {
+      if (!isNativePlatform() || !getPlugin('Nikloc')) {
+        toast('Device policy requires the Android build.', 'info');
+        return;
+      }
+      const res = await callPlugin('Nikloc', 'enforceQuickLock', { timeoutSeconds: 15 });
+      if (res.ok) toast('Device will now lock 15s after the screen turns off.', 'success');
+      else toast(res.error || 'Could not apply the policy.', 'error');
+    };
+  }
+}
+
+function renderContactList() {
+  const list = $('#contact-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const contacts = EmergencyService.getContacts();
+
+  if (contacts.length === 0) {
+    list.appendChild(el('li', { class: 'app-cmd', text: 'No trusted contacts yet.' }));
+    return;
+  }
+
+  contacts.forEach((c) => {
+    list.appendChild(
+      el('li', {}, [
+        el('div', {}, [
+          el('div', { class: 'app-name', text: c.name }),
+          el('div', { class: 'app-cmd', text: c.phone })
+        ]),
+        el('button', {
+          class: 'btn btn--small btn--danger',
+          text: 'Remove',
+          onClick: () => {
+            EmergencyService.removeContact(c.id);
+            renderContactList();
+            renderSafetyCard();
+          }
+        })
+      ])
+    );
+  });
+}
+
+function renderSettingsSafety() {
+  const duress = Storage.getDuress();
+  const set = (sel, val) => {
+    const node = $(sel);
+    if (node) node.checked = !!val;
+  };
+  set('#set-duress-enabled', duress.enabled);
+  set('#set-alarm-enabled', duress.alarmEnabled);
+  set('#set-share-location', duress.shareLocation);
+
+  const note = $('#set-duress-note');
+  if (note) {
+    note.textContent = duress.enabled
+      ? EmergencyService.consentText()
+      : 'Emergency alerts are off.';
+  }
+
+  renderContactList();
+
+  const recNote = $('#set-recovery-note');
+  if (recNote) {
+    recNote.textContent = RecoveryService.hasRecovery()
+      ? `Security question: “${RecoveryService.getQuestion()}”`
+      : 'No security question set. Without one, a forgotten PIN cannot be reset.';
+  }
+
+  const posture = $('#set-posture');
+  if (posture) {
+    posture.textContent = 'Checking device security…';
+    if (isNativePlatform() && getPlugin('Nikloc')) {
+      callPlugin('Nikloc', 'getSecurityPosture').then((res) => {
+        if (!res.ok) {
+          posture.textContent = 'Could not read device security state.';
+          return;
+        }
+        const p = res.result || {};
+        posture.textContent =
+          `Device lock screen: ${p.deviceSecure ? 'set' : 'NOT set'} · ` +
+          `Device Admin: ${p.deviceAdminActive ? 'active' : 'not enabled'} · ` +
+          'Power-menu blocking: not possible for third-party apps ' +
+          '(Android gives no API for it).';
+      });
+    } else {
+      posture.textContent =
+        'Power-menu blocking and network-toggle blocking from the lock screen ' +
+        'require an OEM/enterprise policy — Android does not expose those to normal apps.';
+    }
+  }
 }
 
 // ===========================================================================

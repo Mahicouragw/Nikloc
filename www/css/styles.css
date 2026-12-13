@@ -224,3 +224,130 @@ html, body {
 
 /* ---- A11y focus ---- */
 :focus-visible { outline: none; box-shadow: var(--ring); border-radius: 8px; }
+
+/* ==========================================================================
+   Lock screen (PIN pad + pattern)
+   ========================================================================== */
+.lockscreen {
+  position: fixed; inset: 0; z-index: 50;
+  background: radial-gradient(circle at 50% 0%, #182236 0%, var(--bg) 60%);
+  display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  overflow-y: auto;
+}
+.lockscreen[hidden] { display: none; }
+.lockscreen__inner { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 14px; }
+.lockscreen__brand { text-align: center; }
+.lockscreen__logo { font-size: 40px; }
+.lockscreen__brand h1 { margin: 6px 0 4px; font-size: 20px; }
+.lockscreen__sub { margin: 0; font-size: 13px; color: var(--text-dim); }
+.lockscreen__error { min-height: 18px; margin: 0; font-size: 13px; color: var(--danger); text-align: center; }
+.lockscreen__alts { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.link-btn {
+  background: none; border: 0; color: var(--primary); font-size: 13px;
+  text-decoration: underline; cursor: pointer; padding: 8px; align-self: center;
+}
+
+/* segmented control */
+.seg { display: flex; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; padding: 4px; gap: 4px; }
+.seg__btn {
+  flex: 1; padding: 8px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--text-dim); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.seg__btn.is-active { background: var(--bg-elev-2); color: var(--text); }
+
+/* PIN pad */
+.pin-dots { display: flex; gap: 12px; justify-content: center; margin: 4px 0 10px; min-height: 16px; }
+.pin-dots span {
+  width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border);
+  transition: background .12s, border-color .12s;
+}
+.pin-dots span.filled { background: var(--primary); border-color: var(--primary); }
+.pin-dots--error span { border-color: var(--danger); }
+.pinpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pinpad__key {
+  aspect-ratio: 1 / 1; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--bg-elev); color: var(--text); font-size: 22px; font-weight: 600;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.pinpad__key:active { background: var(--bg-elev-2); transform: scale(0.96); }
+.pinpad__key--ghost { font-size: 18px; color: var(--text-dim); background: transparent; }
+
+/* pattern canvas */
+.pattern-wrap { display: flex; justify-content: center; }
+#pattern-canvas {
+  width: 280px; height: 280px; max-width: 78vw; max-height: 78vw;
+  touch-action: none; border-radius: 16px; background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   Decoy home screen
+   ========================================================================== */
+.decoy { position: fixed; inset: 0; z-index: 45; background: var(--bg); padding: 20px; overflow-y: auto; }
+.decoy[hidden] { display: none; }
+.decoy__header { display: flex; align-items: center; justify-content: space-between; }
+.decoy__header h1 { font-size: 22px; margin: 0; }
+.decoy__clock { font-size: 14px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.decoy__hint { font-size: 12px; color: var(--text-dim); margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .08em; }
+.decoy__grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.decoy__app {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px 6px; font-size: 11px; color: var(--text-dim); text-align: center;
+}
+.decoy__app span:first-child { font-size: 22px; }
+.decoy__footer { margin-top: 28px; text-align: center; }
+
+/* ==========================================================================
+   Fake call
+   ========================================================================== */
+.fakecall {
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
+  justify-content: space-between; padding: 48px 24px 40px;
+  background: linear-gradient(160deg, #101826 0%, #060a10 100%);
+}
+.fakecall[hidden] { display: none; }
+.fakecall__top { text-align: center; }
+.fakecall__label { margin: 0; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: #8fa3bb; }
+.fakecall__name { margin: 8px 0 4px; font-size: 30px; font-weight: 700; }
+.fakecall__number { margin: 0; font-size: 14px; color: #8fa3bb; }
+.fakecall__mid { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.fakecall__avatar {
+  width: 108px; height: 108px; border-radius: 50%; background: rgba(79,140,255,0.18);
+  display: flex; align-items: center; justify-content: center; font-size: 46px;
+}
+.fakecall__timer { margin: 0; font-size: 18px; color: #cfe0f5; font-variant-numeric: tabular-nums; }
+.fakecall__actions { display: flex; justify-content: space-around; gap: 20px; }
+.fakecall__actions[hidden] { display: none; }
+.fakecall__btn {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  border: 0; background: transparent; color: #dfe9f5; font-size: 12px; cursor: pointer;
+}
+.fakecall__btn span:first-child {
+  width: 66px; height: 66px; border-radius: 50%; background: #26313f;
+  display: flex; align-items: center; justify-content: center; font-size: 24px;
+}
+.fakecall__btn--answer span:first-child { background: #1f9d55; }
+.fakecall__btn--decline span:first-child { background: #b3242f; }
+.fakecall__btn:active span:first-child { transform: scale(0.94); }
+
+/* ==========================================================================
+   Alarm banner
+   ========================================================================== */
+.alarm-banner {
+  position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 55;
+  display: flex; align-items: center; gap: 12px;
+  background: #3a0d13; border: 1px solid var(--danger); border-radius: 14px;
+  padding: 12px 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.5);
+}
+.alarm-banner[hidden] { display: none; }
+.alarm-banner__icon { font-size: 22px; }
+.alarm-banner strong { font-size: 14px; }
+.alarm-banner p { margin: 2px 0 0; font-size: 12px; color: #ffc8cf; }
+.alarm-banner .btn { margin-left: auto; }
+
+/* misc shared */
+.sep { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+.modal__subtitle { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-dim); margin: 0 0 10px; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.pill--warn { color: var(--warning); border-color: rgba(241,196,15,.4); }

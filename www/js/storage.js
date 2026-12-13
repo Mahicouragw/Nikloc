@@ -15,7 +15,12 @@ const KEY = {
   biometrics: `${NS}.biometrics`,         // { fingerprint, face, deviceCredential }
   screenLockEnabled: `${NS}.screenLockEnabled`,
   voiceFailures: `${NS}.voiceFailures`,    // consecutive failure counter
-  settings: `${NS}.settings`              // misc user settings
+  credentialFailures: `${NS}.credentialFailures`, // PIN/pattern failure counter
+  settings: `${NS}.settings`,              // misc user settings
+  trustedContacts: `${NS}.trustedContacts`,// emergency/distress recipients
+  duress: `${NS}.duress`,                  // panic trigger + alarm settings
+  alarm: `${NS}.alarm`,                    // last alarm event (for the UI banner)
+  fakecall: `${NS}.fakecall`               // fake-call preferences
 };
 
 function read(key, fallback) {
@@ -99,6 +104,61 @@ export const Storage = {
   },
   resetVoiceFailures() {
     return write(KEY.voiceFailures, 0);
+  },
+
+  // ---- Credential failure counter (PIN / pattern) ------------------------
+  getCredentialFailures() {
+    return read(KEY.credentialFailures, 0);
+  },
+  setCredentialFailures(n) {
+    return write(KEY.credentialFailures, n);
+  },
+  resetCredentialFailures() {
+    return write(KEY.credentialFailures, 0);
+  },
+
+  // ---- Trusted contacts (emergency / distress) ---------------------------
+  getTrustedContacts() {
+    return read(KEY.trustedContacts, []);
+  },
+  setTrustedContacts(list) {
+    return write(KEY.trustedContacts, Array.isArray(list) ? list : []);
+  },
+
+  // ---- Duress / panic trigger + alarm settings ---------------------------
+  getDuress() {
+    return read(KEY.duress, {
+      trigger: 'power5',
+      enabled: false,
+      alarmEnabled: true,
+      shareLocation: true
+    });
+  },
+  setDuress(patch) {
+    const merged = { ...this.getDuress(), ...patch };
+    write(KEY.duress, merged);
+    return merged;
+  },
+
+  // ---- Last alarm / panic event (survives reload for the UI banner) ------
+  getLastAlarm() {
+    return read(KEY.alarm, null);
+  },
+  setLastAlarm(event) {
+    return write(KEY.alarm, event);
+  },
+  clearLastAlarm() {
+    return write(KEY.alarm, null);
+  },
+
+  // ---- Fake call preferences --------------------------------------------
+  getFakeCall() {
+    return read(KEY.fakecall, { callerName: 'Mom', delaySeconds: 5, vibrate: true });
+  },
+  setFakeCall(patch) {
+    const merged = { ...this.getFakeCall(), ...patch };
+    write(KEY.fakecall, merged);
+    return merged;
   },
 
   // ---- Generic settings ---------------------------------------------------

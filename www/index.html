@@ -12,6 +12,146 @@
   <!-- Build-time env injection placeholder (filled by scripts/build.mjs) -->
   <script id="nikloc-env">window.__NIKLOC_ENV__ = {};</script>
 
+  <!-- =====================================================================
+       LOCK SCREEN — shown whenever Nikloc is locked (PIN / pattern / voice /
+       biometrics). The "Forgot credentials?" link starts the security-question
+       recovery flow defined in services/recovery.js.
+       ===================================================================== -->
+  <div class="lockscreen" id="lockscreen" hidden>
+    <div class="lockscreen__inner">
+      <div class="lockscreen__brand">
+        <span class="lockscreen__logo" aria-hidden="true">🔐</span>
+        <h1>Nikloc is locked</h1>
+        <p class="lockscreen__sub" id="lock-sub">Enter your PIN or draw your pattern</p>
+      </div>
+
+      <p class="lockscreen__error" id="lock-error" role="alert" aria-live="assertive"></p>
+
+      <!-- Tabs: PIN / Pattern -->
+      <div class="seg" role="tablist" aria-label="Unlock method">
+        <button class="seg__btn is-active" id="lock-tab-pin" role="tab" aria-selected="true">PIN</button>
+        <button class="seg__btn" id="lock-tab-pattern" role="tab" aria-selected="false">Pattern</button>
+      </div>
+
+      <!-- PIN panel -->
+      <div class="lock-panel" id="lock-panel-pin">
+        <div class="pin-dots" id="pin-dots" aria-hidden="true"></div>
+        <div class="pinpad" id="pinpad">
+          <button class="pinpad__key" data-key="1">1</button>
+          <button class="pinpad__key" data-key="2">2</button>
+          <button class="pinpad__key" data-key="3">3</button>
+          <button class="pinpad__key" data-key="4">4</button>
+          <button class="pinpad__key" data-key="5">5</button>
+          <button class="pinpad__key" data-key="6">6</button>
+          <button class="pinpad__key" data-key="7">7</button>
+          <button class="pinpad__key" data-key="8">8</button>
+          <button class="pinpad__key" data-key="9">9</button>
+          <button class="pinpad__key pinpad__key--ghost" data-key="voice" aria-label="Unlock with voice">🎙</button>
+          <button class="pinpad__key" data-key="0">0</button>
+          <button class="pinpad__key pinpad__key--ghost" data-key="del" aria-label="Delete">⌫</button>
+        </div>
+      </div>
+
+      <!-- Pattern panel -->
+      <div class="lock-panel" id="lock-panel-pattern" hidden>
+        <div class="pattern-wrap">
+          <canvas id="pattern-canvas" width="280" height="280" role="img"
+                  aria-label="Draw your unlock pattern"></canvas>
+        </div>
+        <button class="btn btn--ghost btn--small" id="pattern-reset">Start over</button>
+      </div>
+
+      <!-- Alternate unlock methods -->
+      <div class="lockscreen__alts">
+        <button class="btn btn--ghost btn--small" id="lock-biometric">👆 Biometrics</button>
+        <button class="btn btn--ghost btn--small" id="lock-voice">🎙 Voice</button>
+      </div>
+
+      <button class="link-btn" id="lock-forgot">Forgot credentials?</button>
+    </div>
+  </div>
+
+  <!-- Forgot credentials (recovery) modal -->
+  <div class="modal" id="modal-forgot" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
+      <h2 id="forgot-title">Recover access</h2>
+      <p class="modal__hint" id="forgot-question">Loading…</p>
+
+      <label class="field">
+        <span>Your answer</span>
+        <input type="text" id="forgot-answer" autocomplete="off" placeholder="Answer" />
+      </label>
+      <p class="lockscreen__error" id="forgot-error" role="alert"></p>
+
+      <div class="modal__actions">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn btn--primary" id="forgot-verify">Verify answer</button>
+      </div>
+
+      <!-- Step 2: choose a new credential (revealed after verification) -->
+      <div id="forgot-reset" hidden>
+        <hr class="sep" />
+        <p class="modal__hint">Choose a new PIN or draw a new pattern.</p>
+        <label class="field">
+          <span>New 6-digit PIN</span>
+          <input type="tel" inputmode="numeric" maxlength="6" id="forgot-new-pin" placeholder="••••••" />
+        </label>
+        <button class="btn btn--ghost btn--small" id="forgot-set-pattern">Draw a new pattern instead</button>
+        <button class="btn btn--primary btn--block" id="forgot-save">Save new credential</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Decoy home screen (shown when the decoy PIN/pattern is used) -->
+  <div class="decoy" id="decoy-home" hidden>
+    <header class="decoy__header">
+      <h1>Home</h1>
+      <span class="decoy__clock" id="decoy-clock">--:--</span>
+    </header>
+    <p class="decoy__hint">Safe apps</p>
+    <div class="decoy__grid" id="decoy-grid"></div>
+    <footer class="decoy__footer">
+      <button class="link-btn" id="decoy-exit">Lock</button>
+    </footer>
+  </div>
+
+  <!-- Fake incoming call -->
+  <div class="fakecall" id="fakecall" hidden>
+    <div class="fakecall__top">
+      <p class="fakecall__label" id="fakecall-label">Incoming call</p>
+      <p class="fakecall__name" id="fakecall-name">Mom</p>
+      <p class="fakecall__number" id="fakecall-number">+91 ••••• •••••</p>
+    </div>
+    <div class="fakecall__mid">
+      <div class="fakecall__avatar" aria-hidden="true">👤</div>
+      <p class="fakecall__timer" id="fakecall-timer" hidden>00:00</p>
+    </div>
+    <div class="fakecall__actions" id="fakecall-actions">
+      <button class="fakecall__btn fakecall__btn--decline" id="fakecall-decline">
+        <span aria-hidden="true">📵</span><span>Decline</span>
+      </button>
+      <button class="fakecall__btn fakecall__btn--answer" id="fakecall-answer">
+        <span aria-hidden="true">📞</span><span>Answer</span>
+      </button>
+    </div>
+    <div class="fakecall__actions" id="fakecall-incontrols" hidden>
+      <button class="fakecall__btn fakecall__btn--decline" id="fakecall-hangup">
+        <span aria-hidden="true">📵</span><span>End</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Alarm banner (visible while the panic alarm runs) -->
+  <div class="alarm-banner" id="alarm-banner" hidden role="alert">
+    <span class="alarm-banner__icon" aria-hidden="true">🚨</span>
+    <div>
+      <strong>Alarm active</strong>
+      <p id="alarm-banner-text">Alert sent to your trusted contacts.</p>
+    </div>
+    <button class="btn btn--small btn--danger" id="alarm-silence">Silence</button>
+  </div>
+
   <header class="app-header">
     <div class="brand">
       <span class="brand__logo" aria-hidden="true">🔐</span>
@@ -90,6 +230,42 @@
       <p class="card__desc">Protect apps and launch them with a voice command.</p>
       <ul class="app-list" id="app-list"></ul>
       <p class="empty-note" id="app-empty">No protected apps yet. Tap “Manage” to add one.</p>
+    </section>
+
+    <!-- App PIN / Pattern card -->
+    <section class="card" aria-labelledby="pin-title">
+      <div class="card__head">
+        <h2 id="pin-title" class="card__title">🔢 PIN &amp; Pattern</h2>
+        <span class="pill" id="pin-pill">Not set</span>
+      </div>
+      <p class="card__desc">
+        A 6-digit PIN and/or a drawn pattern lock this app and every protected
+        app. Choose one or both — both are checked before anything opens.
+      </p>
+      <div class="card__actions">
+        <button class="btn" id="btn-set-pin">Set PIN</button>
+        <button class="btn" id="btn-set-pattern">Set Pattern</button>
+        <button class="btn btn--ghost" id="btn-lock-now">Lock App</button>
+      </div>
+      <div class="badge-row" id="cred-badges"></div>
+    </section>
+
+    <!-- Emergency & recovery card -->
+    <section class="card" aria-labelledby="safety-title">
+      <div class="card__head">
+        <h2 id="safety-title" class="card__title">🆘 Safety &amp; Recovery</h2>
+        <span class="pill" id="safety-pill">Off</span>
+      </div>
+      <p class="card__desc">
+        Emergency alert to trusted contacts, decoy PIN, silent alarm on snatch,
+        fake call, and a security question to recover a forgotten PIN.
+      </p>
+      <div class="card__actions">
+        <button class="btn btn--danger" id="btn-emergency">Emergency Alert</button>
+        <button class="btn" id="btn-fakecall">Fake Call</button>
+        <button class="btn" id="btn-safety-settings">Setup</button>
+      </div>
+      <div class="badge-row" id="safety-badges"></div>
     </section>
 
     <!-- Global voice listening -->
@@ -188,6 +364,51 @@ nikloc unlock</textarea>
         <span>Screen lock on app close</span>
         <input type="checkbox" id="set-screen-on-close" />
       </label>
+      <hr class="sep" />
+      <h3 class="modal__subtitle">Safety</h3>
+
+      <label class="field field--row">
+        <span>Emergency alerts to trusted contacts</span>
+        <input type="checkbox" id="set-duress-enabled" />
+      </label>
+      <label class="field field--row">
+        <span>Silent alarm on shake / snatch</span>
+        <input type="checkbox" id="set-alarm-enabled" checked />
+      </label>
+      <label class="field field--row">
+        <span>Share live location in an alert</span>
+        <input type="checkbox" id="set-share-location" checked />
+      </label>
+      <p class="hint" id="set-duress-note"></p>
+
+      <label class="field">
+        <span>Trusted contact name</span>
+        <input type="text" id="set-contact-name" placeholder="e.g. Priya" />
+      </label>
+      <label class="field">
+        <span>Trusted contact phone</span>
+        <input type="tel" id="set-contact-phone" placeholder="+91 98765 43210" />
+      </label>
+      <button class="btn btn--small" id="set-contact-add">Add trusted contact</button>
+      <ul class="app-list" id="contact-list"></ul>
+
+      <hr class="sep" />
+      <h3 class="modal__subtitle">Decoy &amp; recovery</h3>
+      <label class="field">
+        <span>Decoy 6-digit PIN (opens the fake home screen)</span>
+        <input type="tel" inputmode="numeric" maxlength="6" id="set-decoy-pin" placeholder="••••••" />
+      </label>
+      <button class="btn btn--small" id="set-decoy-save">Save decoy PIN</button>
+      <button class="btn btn--ghost btn--small" id="set-decoy-clear">Remove decoy</button>
+
+      <p class="hint" id="set-recovery-note"></p>
+      <button class="btn btn--small" id="set-recovery">Security question…</button>
+
+      <hr class="sep" />
+      <h3 class="modal__subtitle">Power-off protection</h3>
+      <p class="hint" id="set-posture">Checking device security…</p>
+      <button class="btn btn--small" id="set-enforce-lock">Require lock after 15s</button>
+
       <div class="modal__actions">
         <button class="btn" data-close>Close</button>
         <button class="btn btn--danger" id="set-reset">Reset All Data</button>

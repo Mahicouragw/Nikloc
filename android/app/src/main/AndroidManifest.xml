@@ -24,6 +24,18 @@
 
         </activity>
 
+        <!--
+          Sends the emergency SMS. Not exported: nothing outside the app can
+          invoke it, and the destination numbers live in native storage.
+        -->
+        <receiver
+            android:name="com.nikloc.plugin.NiklocSmsReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nikloc.plugin.action.SEND_SOS" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -46,6 +58,22 @@
     <!-- Voice registration + voice unlock (speech recognition & recording). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!--
+      Emergency / distress alert: sends an SMS with a live-location link to the
+      trusted contacts the user saved. This is OPT-IN and requested at runtime
+      only when the user arms emergency messaging.
+      Play Store note: declare the SMS use case in your listing, or ship the
+      app as a sideloaded/enterprise build if you cannot justify it.
+    -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- Silent alarm must be heard over a muted stream + vibration pattern. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Location for the emergency live-location link (foreground use only). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Feature flags so Play Store shows correct device compatibility. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

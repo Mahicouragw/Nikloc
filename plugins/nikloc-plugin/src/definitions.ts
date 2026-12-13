@@ -73,6 +73,46 @@ export interface ListInstalledAppsResult {
   apps: InstalledApp[];
 }
 
+export interface AlarmOptions {
+  kind?: 'alarm' | 'ring';
+  forceMaxVolume?: boolean;
+  vibrate?: boolean;
+}
+
+export interface AlarmResult {
+  ok: boolean;
+  volumeForced?: boolean;
+  /** Set when a DND/volume policy prevented raising the volume. */
+  warning?: string | null;
+}
+
+export interface PanicDetectionOptions {
+  /** Acceleration magnitude (m/s²) that counts as a shake hit. */
+  threshold?: number;
+  cooldownMs?: number;
+}
+
+export interface PanicDetectionResult {
+  ok: boolean;
+  sensorAvailable: boolean;
+  note?: string;
+}
+
+export interface EmergencyContactsOptions {
+  armed?: boolean;
+  /** "name|phone" per line — written to NATIVE storage only. */
+  numbers?: string;
+}
+
+export interface SecurityPosture {
+  deviceSecure: boolean;
+  deviceAdminActive: boolean;
+  powerKeyShortcutSupported: boolean;
+  /** Always false: Android exposes no API to block the power menu. */
+  canBlockPowerMenu: boolean;
+  note: string;
+}
+
 export interface NiklocPlugin {
   /** Detect fingerprint / face / device-credential availability. */
   checkBiometry(): Promise<CheckBiometryResult>;
@@ -98,10 +138,49 @@ export interface NiklocPlugin {
   openDeviceAdminSettings(): Promise<void>;
   /** Hook for server-side voice enrollment (app-level, best-effort). */
   enrollVoice(options: EnrollVoiceOptions): Promise<EnrollVoiceResult>;
+
+  /** Play the alarm/ringtone on the ALARM stream, optionally at max volume. */
+  startAlarm(options: AlarmOptions): Promise<AlarmResult>;
+  stopAlarm(): Promise<void>;
+  isAlarmPlaying(): Promise<{ playing: boolean }>;
+
+  /** Start/stop the accelerometer shake (panic) detector. */
+  startPanicDetection(options?: PanicDetectionOptions): Promise<PanicDetectionResult>;
+  stopPanicDetection(): Promise<void>;
+
+  /** Mirror trusted contacts + armed flag into native storage for SMS. */
+  configureEmergencyContacts(options: EmergencyContactsOptions): Promise<{
+    armed: boolean;
+    smsPermission: string;
+  }>;
+  /** Send the emergency SMS. Destination comes from native storage only. */
+  sendEmergencySms(options: { message?: string; kind?: string }): Promise<{
+    ok: boolean;
+    detail: string;
+  }>;
+
+  getSecurityPosture(): Promise<SecurityPosture>;
+  /** Device-policy: lock the device after N seconds of screen-off. */
+  enforceQuickLock(options?: { timeoutSeconds?: number }): Promise<{
+    ok: boolean;
+    timeoutSeconds: number;
+  }>;
+  openAppSettings(): Promise<void>;
+
+  /** Bring the app forward over the lockscreen for the fake-call screen. */
+  showFakeCallOverlay(): Promise<{ ok: boolean }>;
 }
 
 declare global {
   interface Window {
     Capacitor?: any;
   }
+}
+
+/** Events the native side emits that the web layer listens for. */
+export interface NiklocPluginEvents {
+  /** Partial speech transcript while listening. */
+  speechPartial: { text: string };
+  /** Shake/snatch panic gesture detected. */
+  panicTriggered: { source: string; at: number };
 }

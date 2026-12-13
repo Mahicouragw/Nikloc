@@ -39,6 +39,31 @@ const DEFAULT_CONFIG = {
   // Hard lock-out after this many consecutive failed voice unlock attempts.
   voiceMaxFailures: 5,
 
+  // ---- Session / in-app lock ---------------------------------------------
+  // Relock the app after this many seconds of inactivity (0 = never).
+  sessionLockSeconds: 120,
+  // Hard lock-out for PIN/pattern after this many consecutive failures.
+  credentialMaxFailures: 8,
+
+  // ---- Emergency, decoy & alarm -----------------------------------------
+  // Emergency alert delivery. Put the URL of YOUR backend here (or in .env) so
+  // the SMS/email provider key never ships in the APK. Expected contract:
+  //   POST {contacts:[{name,phone,email}], location:{lat,lng,accuracy},
+  //         locationUrl, message, kind:'distress'|'alarm'}
+  //   -> 200 {delivered:[...]}
+  alertEndpoint: '',
+  // Seconds between repeated location updates while a panic alert is active.
+  emergencyTrackSeconds: 30,
+  // Silent alarm: max out media/alarm volume even if the phone was on vibrate.
+  alarmForceMaxVolume: true,
+  // Shake/snatch detection sensitivity (higher = less sensitive).
+  snatchThreshold: 18,
+  snatchCooldownMs: 8000,
+
+  // ---- Fake call ----------------------------------------------------------
+  fakeCallDefaultDelay: 5,
+  fakeCallRingSeconds: 30,
+
   // ---- App Lock ------------------------------------------------------------
   // Default package names used when launching protected apps on Android.
   // (These are publicly known package ids; adjust per your installed apps.)
