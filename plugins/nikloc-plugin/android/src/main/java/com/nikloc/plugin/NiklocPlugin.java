@@ -308,6 +308,7 @@ public class NiklocPlugin extends Plugin {
         ret.put("reason", "Server-side enrollment must be performed by your voice provider.");
         call.resolve(ret);
     }
+
     // =====================================================================
     // Speech recognition (voice commands) — WebView has no Web Speech API on
     // Android, so the native plugin reproduces it with SpeechRecognizer.
@@ -354,8 +355,13 @@ public class NiklocPlugin extends Plugin {
             return;
         }
 
-        final String lang = call.getString("lang", "en-US");
-        final int maxResults = call.getInt("maxResults", 1);
+        // An empty/blank language makes RecognizerIntent fail, so default it.
+        String requestedLang = call.getString("lang");
+        final String lang = (requestedLang == null || requestedLang.trim().isEmpty())
+                ? "en-US"
+                : requestedLang.trim();
+        Integer requestedMax = call.getInt("maxResults", 1);
+        final int maxResults = Math.max(1, requestedMax == null ? 1 : requestedMax);
         pendingSpeechCall = call;
 
         activity.runOnUiThread(() -> {
