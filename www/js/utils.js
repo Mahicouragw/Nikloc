@@ -83,7 +83,31 @@ function levenshtein(a, b) {
 
 // ---- Toast / status banner ------------------------------------------------
 let toastTimer = null;
+// ---- Haptic feedback (native only, best effort) ---------------------------
+// Uses @capacitor/haptics when running on Android so security-relevant events
+// (verified / rejected) are felt as well as seen. Silent no-op in a browser.
+function haptic(kind) {
+  const plugins = (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins) || null;
+  const Haptics = plugins && plugins.Haptics;
+  if (!Haptics) return;
+  try {
+    if (kind === 'success') {
+      if (Haptics.impact) Haptics.impact({ style: 'MEDIUM' });
+    } else if (kind === 'error') {
+      // Two short buzzes for a rejection.
+      if (Haptics.vibrate) Haptics.vibrate({ duration: 220 });
+    } else if (Haptics.selectionChanged) {
+      Haptics.selectionChanged();
+    }
+  } catch {
+    /* haptics are decorative — never break a flow because of them */
+  }
+}
+
 export function toast(message, type = 'info', ms = 2600) {
+  if (type === 'success') haptic('success');
+  else if (type === 'error') haptic('error');
+
   const host = document.getElementById('toast-host');
   if (!host) {
     console.log(`[toast:${type}] ${message}`);

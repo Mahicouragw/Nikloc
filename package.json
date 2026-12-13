@@ -21,7 +21,6 @@
   "dependencies": {
     "@capacitor/core": "^8.7.1",
     "@capacitor/haptics": "^8.0.2",
-    "@capacitor/local-notifications": "^8.3.1",
     "@nikloc/plugin": "file:plugins/nikloc-plugin"
   },
   "optionalDependencies": {

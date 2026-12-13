@@ -46,8 +46,8 @@ npx cap sync android    # copies www/ + registers native plugins
 `android/capacitor.settings.gradle`, and registers the `Nikloc` native plugin:
 
 ```
-Found 3 Capacitor plugins for android:
-  @capacitor/haptics, @capacitor/local-notifications, @nikloc/plugin
+Found 2 Capacitor plugins for android:
+  @capacitor/haptics, @nikloc/plugin
 ```
 
 > Deleting `android/`? Regenerate it with `npx cap add android` (or
