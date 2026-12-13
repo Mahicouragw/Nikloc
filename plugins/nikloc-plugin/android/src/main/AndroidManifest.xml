@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Device Admin receiver enabling screen lock (lockNow). -->
+        <receiver
+            android:name=".NiklocDeviceAdminReceiver"
+            android:label="Nikloc Device Admin"
+            android:description="@string/nikloc_admin_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+    <!--
+      NOTE: To discover/launch arbitrary installed packages Android 11+ requires
+      either QUERY_ALL_PACKAGES or explicit <queries> entries. Because Nikloc
+      launches apps by an explicitly configured packageName (not by scanning all
+      apps), we do NOT request QUERY_ALL_PACKAGES (avoids Play Store policy
+      issues). Launching a known package via an explicit Intent works without it.
+    -->
+</manifest>

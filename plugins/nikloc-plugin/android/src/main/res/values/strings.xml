@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nikloc_admin_description">Nikloc uses Device Admin to lock the screen on demand. No other administrative privileges are used.</string>
+</resources>

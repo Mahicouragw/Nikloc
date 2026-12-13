@@ -1,0 +1,44 @@
+{
+  "name": "nikloc",
+  "version": "1.0.0",
+  "description": "Nikloc \u2014 a multi-layer Android security app (Voice Lock, Screen Lock, App Lock, Face Lock, Fingerprint Lock) built with Capacitor.",
+  "main": "www/index.html",
+  "author": "Nikloc",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
+    "cap:sync": "cap sync",
+    "cap:add:android": "cap add android",
+    "cap:run:android": "cap run android",
+    "android:build": "cd android && ./gradlew assembleDebug",
+    "android:build:release": "cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@nikloc/plugin": "file:plugins/nikloc-plugin"
+  },
+  "optionalDependencies": {
+    "@capacitor/biometric": "^6.0.0 || ^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1"
+  },
+  "keywords": [
+    "capacitor",
+    "android",
+    "security",
+    "voice-lock",
+    "biometric",
+    "fingerprint",
+    "face-unlock",
+    "app-lock"
+  ]
+}

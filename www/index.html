@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="nikloc-config" content='{}' />
+  <title>Nikloc — Multi-Layer Security</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Build-time env injection placeholder (filled by scripts/build.mjs) -->
+  <script id="nikloc-env">window.__NIKLOC_ENV__ = {};</script>
+
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand__logo" aria-hidden="true">🔐</span>
+      <div>
+        <h1 class="brand__name">Nikloc</h1>
+        <p class="brand__tag">Multi-layer device security</p>
+      </div>
+    </div>
+    <button id="btn-settings" class="icon-btn" aria-label="Open settings">
+      <span aria-hidden="true">⚙️</span>
+    </button>
+  </header>
+
+  <main class="dashboard" id="dashboard">
+    <!-- Capability banner -->
+    <section class="capability-banner" id="capability-banner" aria-live="polite">
+      <span class="dot dot--pending"></span>
+      <span id="capability-text">Detecting device capabilities…</span>
+    </section>
+
+    <!-- Voice Lock card -->
+    <section class="card" aria-labelledby="voice-title">
+      <div class="card__head">
+        <h2 id="voice-title" class="card__title">🎙️ Voice Lock</h2>
+        <label class="switch">
+          <input type="checkbox" id="voice-lock-toggle" />
+          <span class="switch__slider" aria-hidden="true"></span>
+        </label>
+      </div>
+      <p class="card__desc" id="voice-status-text">Enroll your voice to enable voice unlock.</p>
+      <div class="card__actions">
+        <button class="btn btn--primary" id="btn-voice-register">Register Voice</button>
+        <button class="btn" id="btn-voice-unlock" disabled>Voice Unlock</button>
+      </div>
+      <div class="badge-row" id="voice-badges"></div>
+    </section>
+
+    <!-- Screen Lock card -->
+    <section class="card" aria-labelledby="screen-title">
+      <div class="card__head">
+        <h2 id="screen-title" class="card__title">📱 Screen Lock</h2>
+        <span class="pill" id="screen-pill">…</span>
+      </div>
+      <p class="card__desc">Lock the device or run a device-credential authentication flow.</p>
+      <div class="card__actions">
+        <button class="btn" id="btn-screen-lock">Lock Screen</button>
+        <button class="btn" id="btn-screen-unlock">Authenticate</button>
+      </div>
+    </section>
+
+    <!-- Fingerprint + Face card -->
+    <section class="card card--split" aria-labelledby="bio-title">
+      <div class="card__head">
+        <h2 id="bio-title" class="card__title">🔒 Biometric Locks</h2>
+      </div>
+      <div class="bio-grid">
+        <div class="bio-item">
+          <p class="bio-item__title">👆 Fingerprint</p>
+          <span class="pill" id="fp-pill">…</span>
+          <button class="btn btn--block" id="btn-fingerprint">Fingerprint Unlock</button>
+        </div>
+        <div class="bio-item">
+          <p class="bio-item__title">😊 Face Lock</p>
+          <span class="pill" id="face-pill">…</span>
+          <button class="btn btn--block" id="btn-face">Face Unlock</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- App Lock card -->
+    <section class="card" aria-labelledby="app-title">
+      <div class="card__head">
+        <h2 id="app-title" class="card__title">🗂️ App Lock</h2>
+        <button class="btn btn--small" id="btn-app-manage">Manage</button>
+      </div>
+      <p class="card__desc">Protect apps and launch them with a voice command.</p>
+      <ul class="app-list" id="app-list"></ul>
+      <p class="empty-note" id="app-empty">No protected apps yet. Tap “Manage” to add one.</p>
+    </section>
+
+    <!-- Global voice listening -->
+    <section class="card card--listen" aria-labelledby="listen-title">
+      <h2 id="listen-title" class="card__title">🎧 Voice Command</h2>
+      <p class="card__desc">Speak a command: “unlock device” or “open &lt;app&gt;”.</p>
+      <button class="btn btn--primary btn--block btn--big" id="btn-listen">Start Listening</button>
+      <p class="listen-feedback" id="listen-feedback" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <!-- ===================== MODALS ===================== -->
+
+  <!-- Voice registration modal -->
+  <div class="modal" id="modal-register" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="reg-title">
+      <h2 id="reg-title">Register your voice</h2>
+      <p class="modal__hint">Choose 1–5 unlock passphrases. You will be asked to say each one.</p>
+      <label class="field">
+        <span>Profile name</span>
+        <input type="text" id="reg-name" placeholder="Owner" value="Owner" />
+      </label>
+      <label class="field">
+        <span>Passphrases (one per line)</span>
+        <textarea id="reg-passphrases" rows="4" placeholder="open sesame&#10;nikloc unlock">open sesame
+nikloc unlock</textarea>
+      </label>
+      <ol class="reg-steps" id="reg-steps"></ol>
+      <div class="modal__actions">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn btn--primary" id="reg-start">Start Recording</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- App manager modal -->
+  <div class="modal" id="modal-apps" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="apps-title">
+      <h2 id="apps-title">Protected apps</h2>
+      <form class="app-form" id="app-form">
+        <label class="field">
+          <span>App name</span>
+          <select id="app-name">
+            <option value="Browser">Browser</option>
+            <option value="WhatsApp">WhatsApp</option>
+            <option value="Gmail">Gmail</option>
+            <option value="Maps">Maps</option>
+            <option value="Camera">Camera</option>
+            <option value="YouTube">YouTube</option>
+            <option value="Files">Files</option>
+            <option value="Settings">Settings</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Voice command</span>
+          <input type="text" id="app-command" placeholder="open browser" />
+        </label>
+        <label class="field">
+          <span>Package name</span>
+          <input type="text" id="app-package" placeholder="com.android.chrome" />
+          <small class="hint">
+            On a phone you can pick an installed app instead of typing it:
+            <button class="btn btn--ghost btn--small" type="button" id="app-pick">
+              Choose installed app
+            </button>
+          </small>
+        </label>
+        <button class="btn btn--primary" type="submit">Add Protected App</button>
+      </form>
+
+      <!-- Native installed-app picker (populated by the Nikloc plugin). -->
+      <div class="app-picker" id="app-picker" hidden>
+        <input type="search" id="app-picker-search" placeholder="Search installed apps…" />
+        <ul class="app-list app-list--picker" id="app-picker-list"></ul>
+      </div>
+      <ul class="app-list app-list--manage" id="app-manage-list"></ul>
+    </div>
+  </div>
+
+  <!-- Settings modal -->
+  <div class="modal" id="modal-settings" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="set-title">
+      <h2 id="set-title">Settings</h2>
+      <label class="field field--row">
+        <span>Allow extra authorized voices</span>
+        <input type="checkbox" id="set-extra-voices" />
+      </label>
+      <label class="field field--row">
+        <span>Voice liveness challenge</span>
+        <input type="checkbox" id="set-liveness" checked />
+      </label>
+      <label class="field field--row">
+        <span>Screen lock on app close</span>
+        <input type="checkbox" id="set-screen-on-close" />
+      </label>
+      <div class="modal__actions">
+        <button class="btn" data-close>Close</button>
+        <button class="btn btn--danger" id="set-reset">Reset All Data</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Listening overlay -->
+  <div class="overlay" id="listen-overlay" hidden>
+    <div class="overlay__pulse" id="overlay-pulse"></div>
+    <p class="overlay__text" id="overlay-text">Listening…</p>
+    <p class="overlay__challenge" id="overlay-challenge"></p>
+    <button class="btn btn--danger btn--block" id="overlay-cancel">Cancel</button>
+  </div>
+
+  <div class="toast-host" id="toast-host" aria-live="assertive"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

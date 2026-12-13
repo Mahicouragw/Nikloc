@@ -1,0 +1,26 @@
+{
+  "name": "@nikloc/plugin",
+  "version": "1.0.0",
+  "description": "Nikloc native plugin: biometric prompt (fingerprint/face/device credential), native speech recognition, installed-app listing, protected-app launch, and Device Admin screen lock.",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "src/definitions.ts",
+  "scripts": {
+    "build": "echo 'web bundle is prebuilt at dist/index.js (no build step required)'"
+  },
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "typescript": "^5.6.0"
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=8.0.0"
+  },
+  "author": "Nikloc",
+  "license": "MIT"
+}

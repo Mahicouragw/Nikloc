@@ -1,0 +1,17 @@
+{
+  "appId": "com.nikloc.app",
+  "appName": "Nikloc",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "Biometric": {
+      "requirePrompt": true
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_icon_config_sample",
+      "iconColor": "#488AFF"
+    }
+  }
+}

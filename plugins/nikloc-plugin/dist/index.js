@@ -1,0 +1,31 @@
+// ============================================================================
+// Nikloc plugin — web implementation (prebuilt, no bundler required)
+// ----------------------------------------------------------------------------
+// On a real Android device the native bridge provides these methods. In a
+// desktop browser we DON'T implement them; callers (services/*) already detect
+// the missing plugin and provide graceful fallbacks. registerPlugin still
+// registers a "Nikloc" entry so feature detection behaves consistently.
+// ============================================================================
+
+import { registerPlugin } from '@capacitor/core';
+
+const NOT_IMPLEMENTED = () => Promise.reject(
+  new Error('Nikloc native plugin is only available on Android (Capacitor).')
+);
+
+export const Nikloc = registerPlugin('Nikloc', {
+  web: () => ({
+    checkBiometry: NOT_IMPLEMENTED,
+    authenticateBiometric: NOT_IMPLEMENTED,
+    startSpeechRecognition: NOT_IMPLEMENTED,
+    stopSpeechRecognition: NOT_IMPLEMENTED,
+    listInstalledApps: NOT_IMPLEMENTED,
+    launchApp: NOT_IMPLEMENTED,
+    lockScreen: NOT_IMPLEMENTED,
+    isDeviceAdminActive: NOT_IMPLEMENTED,
+    openDeviceAdminSettings: NOT_IMPLEMENTED,
+    enrollVoice: NOT_IMPLEMENTED
+  })
+});
+
+export default Nikloc;
