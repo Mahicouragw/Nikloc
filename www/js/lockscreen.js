@@ -369,6 +369,8 @@ export const LockScreen = {
     ui.onUnlocked = handlers.onUnlocked || null;
     ui.onDecoy = handlers.onDecoy || null;
     ui.onVoice = handlers.onVoice || null;
+    this.onFakeCall = handlers.onFakeCall || null;
+    this.onEmergency = handlers.onEmergency || null;
 
     // Keypad
     $$('#pinpad .pinpad__key').forEach((btn) => {
@@ -409,6 +411,13 @@ export const LockScreen = {
     // Forgot credentials
     const forgot = $('#lock-forgot');
     if (forgot) forgot.addEventListener('click', () => this.openRecovery());
+
+    // Safety actions available while locked (no data is revealed by either).
+    const fake = $('#lock-fakecall');
+    if (fake) fake.addEventListener('click', () => this.onFakeCall && this.onFakeCall());
+
+    const sos = $('#lock-emergency');
+    if (sos) sos.addEventListener('click', () => this.onEmergency && this.onEmergency());
 
     this.refresh();
   },

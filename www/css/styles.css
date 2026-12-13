@@ -351,3 +351,6 @@ html, body {
 .modal__subtitle { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-dim); margin: 0 0 10px; }
 .badge-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .pill--warn { color: var(--warning); border-color: rgba(241,196,15,.4); }
+
+/* Safety actions on the lock screen */
+.lockscreen__safety { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }

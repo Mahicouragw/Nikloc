@@ -1,0 +1,25 @@
+# Nikloc smoke tests
+
+Fast, headless regression tests for the security-critical flows. They load the
+**real** `www/index.html` and the **real** ES modules in [jsdom](https://github.com/jsdom/jsdom)
+and drive them like a user would — no device or emulator needed.
+
+```bash
+npm install     # installs jsdom
+npm test        # runs every suite, exits non-zero on failure
+node tests/smoke.mjs   # or run one suite
+```
+
+| Suite | What it protects |
+|-------|------------------|
+| `smoke.mjs` | PIN/pattern rules, hashing, decoy classification, LockGate unlock/throttle, recovery reset + lockout, real keypad entry against the DOM |
+| `boot.mjs` / `boot2.mjs` | The app boots cleanly with and without credentials; the lock screen appears on launch and the dashboard stays hidden |
+| `bypass.mjs` | Lock-bypass attempts: direct service launch while locked, voice/biometric unlocks without a profile/hardware, throttled gate rejecting the correct PIN |
+| `methods.mjs` | PIN, pattern **and** fingerprint each unlock both the app and protected apps; a failed biometric stays locked |
+| `decoy.mjs` | The decoy surface reveals no protected-app names, packages, voice profiles or contacts in the DOM |
+| `safety.mjs` | Fake-call lifecycle and the alarm → alert flow, including that silencing without verification is refused |
+| `locked_safety.mjs` | Fake call and emergency alert are usable while locked, and do not unlock anything |
+
+These are smoke tests, not proof of security. Real verification still requires a
+device: biometric prompts, the SMS send, volume override under Do Not Disturb,
+and the speech recognizer cannot be exercised in jsdom.

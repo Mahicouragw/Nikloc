@@ -48,6 +48,11 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      # jsdom smoke tests for the security-critical flows (lock gate,
+      # credentials, decoy, emergency, fake call). Fast, no device needed.
+      - name: Run security smoke tests
+        run: npm test
+
       - name: Inject environment config (build web bundle)
         run: npm run build
         env:

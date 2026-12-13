@@ -16,7 +16,8 @@
     "cap:add:android": "cap add android",
     "cap:run:android": "cap run android",
     "android:build": "cd android && ./gradlew assembleDebug",
-    "android:build:release": "cd android && ./gradlew assembleRelease"
+    "android:build:release": "cd android && ./gradlew assembleRelease",
+    "test": "node tests/run-all.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.7.1",
@@ -28,7 +29,8 @@
   },
   "devDependencies": {
     "@capacitor/android": "^8.7.1",
-    "@capacitor/cli": "^8.7.1"
+    "@capacitor/cli": "^8.7.1",
+    "jsdom": "^26.0.0"
   },
   "keywords": [
     "capacitor",
@@ -39,5 +41,6 @@
     "fingerprint",
     "face-unlock",
     "app-lock"
-  ]
+  ],
+  "type": "module"
 }

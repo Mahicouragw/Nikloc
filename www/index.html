@@ -68,6 +68,15 @@
       </div>
 
       <button class="link-btn" id="lock-forgot">Forgot credentials?</button>
+
+      <!--
+        Safety actions must be reachable while LOCKED — that is exactly when
+        they are needed. Neither reveals any protected data.
+      -->
+      <div class="lockscreen__safety">
+        <button class="btn btn--ghost btn--small" id="lock-fakecall">📞 Fake call</button>
+        <button class="btn btn--ghost btn--small btn--danger" id="lock-emergency">🆘 Alert</button>
+      </div>
     </div>
   </div>
 

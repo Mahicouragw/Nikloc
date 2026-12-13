@@ -113,6 +113,14 @@ function initLockScreen() {
       voiceUnlock().finally(() => {
         if (!LockGate.isUnlocked()) LockScreen.show();
       });
+    },
+    // Both are safe while locked: they reveal no protected data and do not
+    // unlock anything. The alarm/alert still requires the normal gestures.
+    onFakeCall: () => startFakeCall({ immediate: true }),
+    onEmergency: () => {
+      // Emergency alert from the lock screen is a single tap: in a real
+      // emergency a 1-second hold is a usability trap. Deliberate trade-off.
+      triggerEmergency();
     }
   });
 
@@ -913,8 +921,13 @@ function hideAlarmBanner() {
 // ===========================================================================
 // Fake call
 // ===========================================================================
-async function startFakeCall() {
-  const res = await FakeCallService.start({});
+/**
+ * Start the fake call.
+ * @param {{immediate?: boolean}} [opts] Lock-screen use is immediate: a caller
+ *        escaping a situation should not wait 5 seconds staring at a lock.
+ */
+async function startFakeCall({ immediate = false } = {}) {
+  const res = await FakeCallService.start({ delaySeconds: immediate ? 0 : undefined });
   if (!res.ok) {
     toast(res.error || 'Could not start the fake call.', 'error');
   }
@@ -981,7 +994,9 @@ function bindSafetyControls() {
   }
 
   const fake = $('#btn-fakecall');
-  if (fake) fake.addEventListener('click', startFakeCall);
+  // Bind explicitly: passing the listener directly would hand the click Event
+  // in as the options object.
+  if (fake) fake.addEventListener('click', () => startFakeCall());
 
   const setup = $('#btn-safety-settings');
   if (setup) setup.addEventListener('click', () => { openSettings(); });
