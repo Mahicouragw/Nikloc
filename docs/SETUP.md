@@ -25,6 +25,8 @@ npm run build               # injects .env into www/index.html
 | `NIKLOC_VOICE_MATCH_THRESHOLD` | Score (0–1) required to treat a voice as a match. Default `0.82`. |
 | `NIKLOC_VOICE_LIVENESS_CHALLENGE` | `true` → randomized challenge each attempt. Default `true`. |
 | `NIKLOC_SPEECH_LANG` | BCP-47 language for the speech engine. Default `en-US`. |
+| `NIKLOC_ALERT_ENDPOINT` | **Your** backend that sends the emergency SMS/email. Recommended over native SMS (provider key stays server-side). |
+| `NIKLOC_EMERGENCY_TRACK_SECONDS` | Seconds between live-location updates while a panic alert is active. Default `30`. |
 
 > If both `*_API_URL` and `*_PROXY_URL` are empty, the app works **fully
 > offline** using local passphrase matching + liveness challenge.
@@ -91,7 +93,10 @@ it transitively and merges it into the final manifest.
 |------------|----------------|------------|
 | `RECORD_AUDIO` | First voice registration / voice command | `Nikloc.startSpeechRecognition` (Capacitor permission alias `microphone`); Capacitor's WebChromeClient also grants mic capture to the WebView for the audio-recording blob |
 | Biometric / device credential | Face Lock, Fingerprint Lock, Screen Lock | AndroidX `BiometricPrompt` (no runtime permission on API 28+) |
-| Device Admin | Screen Lock `lockNow()` | `NiklocDeviceAdminReceiver` (user enables it in system settings) |
+| Device Admin | Screen Lock `lockNow()`, quick-lock policy | `NiklocDeviceAdminReceiver` (user enables it in system settings) |
+| `SEND_SMS` | Only when the user arms Emergency mode | `Nikloc.sendEmergencySms` → `NiklocSmsReceiver` |
+| `ACCESS_FINE_LOCATION` | Emergency live-location link | `EmergencyService.sendAlert()` |
+| `VIBRATE` | Alarm / fake-call vibration | native alarm player |
 
 The **Device Admin** receiver for Screen Lock lives in the plugin's
 `AndroidManifest.xml` (`NiklocDeviceAdminReceiver`) and needs no extra manifest
@@ -187,7 +192,105 @@ The key is sent **only** to your proxy, never embedded in the app.
 
 ---
 
-## 7. Architecture recap
+## 7. PIN, pattern, decoy & recovery
+
+### Where the credentials live
+`www/js/services/credential.js` keeps everything under `nikloc.credentials` and
+`nikloc.recovery` in `localStorage` as **hashes only** (see `crypto.js`):
+
+```
+nikloc.credentials = { pinHash, patternHash, decoyPinHash, decoyPatternHash }
+nikloc.recovery    = { question, answerHash }
+```
+
+### Rules enforced in code
+| Rule | Where |
+|------|-------|
+| PIN must be exactly 6 digits | `validatePin()` |
+| `123456`, `111111`, `121212` rejected | `isWeakPin()` |
+| Pattern needs ≥4 dots, no repeats, no straight line | `validatePattern()` |
+| Crossing an unvisited dot auto-selects it (Android behaviour) | `lockscreen.js` → `addPatternDot()` |
+| Decoy must differ from the real credential | `setDecoyPin()` / `setDecoyPattern()` |
+| Real credential is always checked before the decoy | `classifyPin()` / `classifyPattern()` |
+| 8 failures → throttled | `LockGate.isThrottled()` |
+| Every protected action requires an unlocked session | `LockGate.requireUnlocked()` |
+
+### Decoy behaviour
+Using the decoy PIN/pattern sets `LockGate.isDecoy()` and shows
+`#decoy-home` (dummy apps only). While in a decoy session:
+`launchProtectedApp()` refuses, `renderAppList()` renders nothing, and no toast
+reveals that a decoy was used. If Emergency mode is armed the app sends a
+`duress` alert **silently**.
+
+### Forgot credentials
+1. Lock screen → **Forgot credentials?** (only shown when a question exists).
+2. Answer the security question (case-insensitive, peppered hash).
+3. Wrong answers: 5 → 15-minute lockout; after 3, biometrics are required first.
+4. Verified → set a new 6-digit PIN (or draw a new pattern).
+5. Resets clear the credential/voice failure counters and are logged in Settings.
+
+---
+
+## 8. Emergency alerts, silent alarm & fake call
+
+### Delivery channels
+1. **HTTPS** → `NIKLOC_ALERT_ENDPOINT` (recommended). Expected contract:
+
+```http
+POST /your-endpoint
+{
+  "contacts": [{ "name": "Priya", "phone": "+919876543210" }],
+  "location": { "lat": 17.38, "lng": 78.48, "accuracy": 12, "at": 1700000000000 },
+  "locationUrl": "https://maps.google.com/?q=17.38,78.48",
+  "message": "[Nikloc SOS] …",
+  "kind": "distress|alarm|duress",
+  "sentAt": "2026-12-13T…"
+}
+```
+
+Return `200 {"delivered":["Priya"]}`. Keep the SMS/email provider key here.
+
+2. **Native SMS** → `Nikloc.sendEmergencySms()`. Recipients are written to
+   native `SharedPreferences` by `configureEmergencyContacts()`, **never** passed
+   from the WebView at send time.
+
+### Panic trigger
+| Path | How |
+|------|-----|
+| Shake / snatch | 3 acceleration spikes in 2.5 s (`PanicSensor`) |
+| Dashboard | Hold **Emergency Alert** for 1 s |
+| Decoy credential | Silent `duress` alert when Emergency mode is armed |
+
+### Silencing
+The alarm stops only after `BiometricService.authenticateAny()` succeeds, or via
+`DuressService.silenceWithPin(pin)`. The on-screen button requires a hold.
+
+### Volume behaviour
+`NiklocAlarmPlayer` plays on `STREAM_ALARM` for alarms and `STREAM_RING` for the
+fake call, raises + unmutes the stream when `forceMaxVolume` is set, and restores
+the previous volume on stop. DND policy can still block it; the plugin returns a
+`warning` instead of silently failing.
+
+---
+
+## 9. Platform limits
+
+See the table in the main [README](../README.md#️-platform-limits-read-before-promising-these-features-to-users).
+Short version: **apps cannot observe or block the power button**, and cannot
+block the power-off menu or airplane-mode tile from the lock screen. Nikloc uses
+a shake gesture, a hold-to-send button, and a device-policy quick-lock instead.
+
+### Enterprise / kiosk mode (if you truly need power-menu blocking)
+1. Provision the device as **device owner** (`adb shell dpm set-device-owner
+   com.nikloc.app/.NiklocDeviceAdminReceiver` on a factory-reset device).
+2. Add `<device-admin>` policies you need (`force-lock`, `disable-keyguard-features`).
+3. Use `DevicePolicyManager` APIs: `setKeyguardDisabledFeatures()`,
+   `addUserRestriction(USER_RESTRICTION_…)`, and lock-task mode for kiosk.
+This is enterprise provisioning, not a consumer Play Store app.
+
+---
+
+## 10. Architecture recap
 
 ```
 UI (www/index.html + app.js)
@@ -199,8 +302,14 @@ UI (www/index.html + app.js)
         │                        or @capacitor/biometric when installed
         ├─ ScreenLockService  → Nikloc.lockScreen (Device Admin) / BiometricPrompt
         ├─ AppLockService     → Nikloc.listInstalledApps + launchApp
-        └─ CommandRouter      → transcript → unlock / launch action
-                                 (authorisation happens AFTER routing)
+        ├─ CommandRouter      → transcript → unlock / launch action
+        │                        (authorisation happens AFTER routing)
+        ├─ LockGate           → is the session unlocked? real or decoy?
+        ├─ CredentialService  → PIN / pattern / decoy / recovery hashes
+        ├─ RecoveryService    → forgot-credentials flow + lockout
+        ├─ EmergencyService   → contacts, location, HTTPS + native SMS
+        ├─ DuressService      → panic → alarm → alert → tracking
+        └─ FakeCallService    → fake incoming call lifecycle
 ```
 
 ### Native plugin API (`@nikloc/plugin`)
@@ -215,6 +324,16 @@ UI (www/index.html + app.js)
 | `launchApp({packageName})` | Launch a protected app |
 | `lockScreen()` / `isDeviceAdminActive()` / `openDeviceAdminSettings()` | Screen Lock via Device Admin |
 | `enrollVoice({profileId, name})` | Hook for server-side voiceprint enrollment |
+| `startAlarm({kind, forceMaxVolume, vibrate})` | Looping alarm/ringtone at max volume |
+| `stopAlarm()` / `isAlarmPlaying()` | Stop and query the alarm |
+| `startPanicDetection({threshold, cooldownMs})` | Accelerometer shake/snatch detector |
+| `stopPanicDetection()` | Stop the detector |
+| `configureEmergencyContacts({armed, numbers})` | Mirror contacts into **native** storage |
+| `sendEmergencySms({message, kind})` | Send SMS to native-stored recipients |
+| `getSecurityPosture()` | Device lock screen / admin / power-menu capabilities |
+| `enforceQuickLock({timeoutSeconds})` | Device-policy maximum screen-off timeout |
+| `openAppSettings()` | Open system app-details (permissions) |
+| `showFakeCallOverlay()` | Bring the app over the lockscreen for a fake call |
 
 ### Notes on speech on Android
 

@@ -132,7 +132,20 @@ function onLocked(reason) {
 // ===========================================================================
 function enterDecoyMode() {
   state.decoy = true;
+
+  // Hide the real dashboard AND wipe the data-bearing parts of it. Hiding is
+  // not enough on its own: a decoy viewer can inspect the DOM or use
+  // accessibility tools, so voice profile names, protected-app package names
+  // and contact details must not be sitting in the document while the decoy
+  // surface is up.
   $('#dashboard').hidden = true;
+  ['#voice-badges', '#app-list', '#app-manage-list', '#cred-badges', '#safety-badges',
+   '#contact-list', '#app-picker-list', '#listen-feedback']
+    .forEach((sel) => {
+      const node = $(sel);
+      if (node) node.innerHTML = '';
+    });
+
   $('#decoy-home').hidden = false;
 
   const grid = $('#decoy-grid');
@@ -861,10 +874,18 @@ function showAlarmBanner() {
   if (!banner) return;
   const event = EmergencyService.lastAlert();
   const text = $('#alarm-banner-text');
-  if (text) {
-    text.textContent = event && event.delivered
-      ? `Alert sent to ${event.contacts} contact(s).`
-      : 'Alarm running. Add trusted contacts in Setup to send alerts.';
+  if (!text) return;
+
+  if (event && event.delivered) {
+    text.textContent = `Alert sent to ${event.contacts} contact(s).`;
+  } else if (!event || event.contacts === 0) {
+    text.textContent = 'Alarm running. Add trusted contacts in Setup to send alerts.';
+  } else {
+    // Contacts exist but nothing went out: say why instead of blaming setup.
+    const reasons = [];
+    if (!CONFIG.alertEndpoint) reasons.push('no alert endpoint configured');
+    if (!isNativePlatform()) reasons.push('SMS needs the Android build');
+    text.textContent = `Alarm running — alert not delivered (${reasons.join(', ') || 'delivery failed'}).`;
   }
   banner.hidden = false;
 }
@@ -1000,6 +1021,15 @@ function bindHoldToTrigger(node, ms, fn) {
 // ===========================================================================
 function bindAlarmLifecycle() {
   window.addEventListener('nikloc:alarm-start', () => {
+    // Note: this fires BEFORE the alert is sent, so the banner text here is
+    // provisional — nikloc:alarm-state updates it once delivery is known.
+    showAlarmBanner();
+    renderSafetyCard();
+  });
+
+  // Fired after the alert attempt resolves: refresh the banner text so it
+  // reflects what actually happened (sent / not delivered / no contacts).
+  window.addEventListener('nikloc:alarm-state', () => {
     showAlarmBanner();
     renderSafetyCard();
   });

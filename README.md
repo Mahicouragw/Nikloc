@@ -10,6 +10,11 @@ lock layers behind one clean dashboard:
 | 🔒 **Fingerprint Lock** | Fingerprint authentication. | AndroidX `BiometricPrompt` inside the Nikloc plugin (falls back to `@capacitor/biometric` if installed) |
 | 😊 **Face Lock** | Face authentication (where supported). | AndroidX `BiometricPrompt` inside the Nikloc plugin |
 | 🗂️ **App Lock** | Protect apps, then launch them only after a successful voice check. | `AppLockService` → Nikloc plugin (`listInstalledApps`, `launchApp`) |
+| 🔢 **PIN & Pattern** | A 6-digit PIN and/or a drawn pattern lock the app *and* every protected app. | `CredentialService` + `LockGate` (PBKDF2 hashes) |
+| 🎭 **Decoy Mode** | A second PIN/pattern opens a fake home screen with dummy apps. | `classifyPin()` → decoy branch |
+| 🆘 **Emergency & Alarm** | Panic trigger → max-volume alarm + live-location alert to trusted contacts. | `DuressService`, `EmergencyService`, native SMS |
+| 📞 **Fake Call** | A realistic incoming-call screen to exit risky situations. | `FakeCallService` + native ring/overlay |
+| 🔑 **Recovery** | Security question resets a forgotten PIN/pattern. | `RecoveryService` |
 
 First-time users **must register their voice** before Voice Lock can be used.
 Multiple authorized voice profiles can be enrolled (toggle in Settings).
@@ -29,19 +34,28 @@ Nikloc/
 │       ├── capacitor.js      # Safe plugin access (native vs web fallback)
 │       ├── utils.js          # DOM / string / similarity helpers
 │       ├── app.js            # Dashboard controller (wires UI ↔ services)
+│       ├── lockscreen.js      # PIN pad + pattern canvas + forgot flow
 │       └── services/
 │           ├── capability.js # Device capability detection
 │           ├── biometric.js  # Fingerprint / Face / device credential
 │           ├── voice.js      # Voice recording + verification + liveness
 │           ├── screenlock.js # Screen lock / auth flow
 │           ├── applock.js    # Protected-app registry & launcher
-│           └── command-router.js # Spoken phrase → action
+│           ├── command-router.js # Spoken phrase → action
+│           ├── crypto.js     # PBKDF2 hashing for all credentials
+│           ├── credential.js # PIN / pattern / decoy / recovery storage
+│           ├── lockgate.js   # Session lock state (single choke point)
+│           ├── recovery.js   # Forgot-PIN flow + attempt lockout
+│           ├── emergency.js  # Trusted contacts, location, alert delivery
+│           ├── duress.js     # Panic trigger → alarm → alert
+│           └── fakecall.js   # Fake incoming-call lifecycle
 │
 ├── plugins/nikloc-plugin/    # Custom Capacitor native plugin (Android)
 │   ├── src/definitions.ts    # Type contract
 │   ├── dist/index.js         # Web implementation (prebuilt)
 │   └── android/              # Java: biometric prompt, speech recognition,
-│                             #       app launcher, device admin / lockNow
+│                             #       app launcher, device admin, alarm player,
+│                             #       panic (shake) sensor, emergency SMS
 │
 ├── scripts/
 │   ├── build.mjs             # Injects .env → window.__NIKLOC_ENV__
@@ -114,14 +128,35 @@ npm run serve      # http://localhost:5173
   protection): a random passphrase (when several are enrolled) or a random
   numeric nonce appended to the passphrase.
 - A **brute-force guard** locks voice unlock after `NIKLOC_VOICE_MAX_FAILURES`
-  (default 5) consecutive failures.
+  (default 5) consecutive failures; PIN/pattern lock out after
+  `NIKLOC_CREDENTIAL_MAX_FAILURES` (default 8).
 - True *speaker* verification (not just passphrase text matching) requires a
   backend/provider — wire `NIKLOC_VOICE_PROXY_URL` so the API key never ships
   in the app bundle.
 - A recognised spoken command is **not** authorisation: every protected-app
   launch and device unlock still runs the speaker/liveness check first
   (`verifySpeakerForProtectedApp` in `www/js/app.js`).
-- The client **cannot** truly hide secrets; always proxy provider calls through
-  your own backend for production.
+- PINs, patterns, decoy credentials and recovery answers are stored **only** as
+  salted PBKDF2-SHA256 hashes (210k iterations). Plaintext is never persisted.
+  A 6-digit PIN still has just 10^6 possibilities, so a device with filesystem
+  access can always brute-force the *local* hash — the Android lock screen
+  (keystore-backed) remains the real device boundary.
+- The decoy PIN/pattern is checked **after** the real one, so a decoy can never
+  shadow the real credential, and a decoy session can never open a protected app.
+
+## ⚠️ Platform limits (read before promising these features to users)
+
+Two of the requested features are **not achievable by a normal Android app**.
+Nikloc does the closest thing that actually works and says so in the UI:
+
+| Requested | Reality | What Nikloc does instead |
+|-----------|---------|--------------------------|
+| **Power button pressed 3–5×** as a secret trigger | Android exposes **no API** to observe power-button presses. An AccessibilityService cannot see the power menu either, and apps cannot block it. | **Shake/snatch gesture** (accelerometer) triggers the same panic flow: 3 sharp hits → alarm + alert. Also a hold-to-send Emergency button. |
+| **Block power-off / airplane mode from the lock screen** | Requires an OEM/enterprise MDM policy. `DevicePolicyManager` cannot disable the power menu or quick settings tiles for a normal app. | `enforceQuickLock()` sets the maximum screen-off timeout (needs Device Admin) so the device re-locks in 15s, and Settings shows the honest posture (device secure? admin active?). |
+| **Alarm at max volume over silent/vibrate** | Works, with one caveat: if the phone is in Do Not Disturb **and** DND access is denied, Android blocks volume/mute changes. | Alarm plays on `STREAM_ALARM` (audible over muted media), raises + unmutes that stream when permitted, restores the old volume on stop, and surfaces a warning when policy blocks it. |
+| **Emergency SMS that survives app-closure from the lock screen** | `SpeechRecognizer`/sensors are throttled in the background; a WebView app is suspended. | The alert fires while the app is running (which is when the panic gesture was detected), and the HTTPS channel repeats location updates for 15 minutes. A `BroadcastReceiver` performs the SMS send itself. |
+
+If you need true power-menu blocking, that requires device-owner (MDM) mode —
+see "Enterprise / kiosk mode" in [`docs/SETUP.md`](docs/SETUP.md).
 
 See [`docs/SETUP.md`](docs/SETUP.md) for the complete guide.

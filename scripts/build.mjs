@@ -53,7 +53,9 @@ const KNOWN = [
   'NIKLOC_VOICE_PROXY_URL',
   'NIKLOC_VOICE_MATCH_THRESHOLD',
   'NIKLOC_VOICE_LIVENESS_CHALLENGE',
-  'NIKLOC_SPEECH_LANG'
+  'NIKLOC_SPEECH_LANG',
+  'NIKLOC_ALERT_ENDPOINT',
+  'NIKLOC_EMERGENCY_TRACK_SECONDS'
 ];
 
 function buildEnvObject(env) {
@@ -67,6 +69,10 @@ function buildEnvObject(env) {
     else if (key === 'NIKLOC_VOICE_API_URL') obj.voiceApiUrl = env[key];
     else if (key === 'NIKLOC_VOICE_API_KEY') obj.voiceApiKey = env[key];
     else if (key === 'NIKLOC_VOICE_PROXY_URL') obj.voiceProxyUrl = env[key];
+    else if (key === 'NIKLOC_ALERT_ENDPOINT') obj.alertEndpoint = env[key];
+    else if (key === 'NIKLOC_EMERGENCY_TRACK_SECONDS') {
+      obj.emergencyTrackSeconds = Number(env[key]) || 30;
+    }
   }
   return obj;
 }
