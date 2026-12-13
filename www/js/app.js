@@ -81,11 +81,17 @@ async function init() {
   ['pointerdown', 'keydown', 'touchstart'].forEach((evt) =>
     window.addEventListener(evt, () => LockGate.touch(), { passive: true })
   );
+  // Poll for the inactivity timeout. isUnlocked() relocks internally when the
+  // TTL has passed, so we remember the previous answer and react to the change.
+  let wasUnlocked = LockGate.isUnlocked();
   setInterval(() => {
-    if (LockGate.isUnlocked() && !LockGate.isUnlocked()) {
-      // isUnlocked() relocked due to the timeout.
+    if (!wasUnlocked) return;
+    if (!LockGate.isUnlocked()) {
+      wasUnlocked = false;
       onLocked('Session expired');
+      return;
     }
+    wasUnlocked = true;
   }, 5000);
 }
 
@@ -578,6 +584,15 @@ async function launchProtectedApp(app) {
 }
 
 async function launchApp(app) {
+  // Defence in depth: even though both callers already checked the gate, the
+  // only function that actually opens another app re-checks it. If a future
+  // code path forgets to gate, this still refuses.
+  const gate = LockGate.isUnlocked() ? (LockGate.isDecoy() ? 'decoy' : 'real') : null;
+  if (!gate || gate === 'decoy') {
+    onLocked('Unlock to open apps');
+    return;
+  }
+
   toast(`Launching ${app.name}…`, 'info');
   const res = await AppLockService.launch(app);
   if (res.ok) {

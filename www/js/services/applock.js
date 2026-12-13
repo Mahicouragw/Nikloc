@@ -14,6 +14,7 @@
 import { getPlugin, callPlugin } from '../capacitor.js';
 import { CONFIG } from '../config.js';
 import { Storage } from '../storage.js';
+import { LockGate } from './lockgate.js';
 import { normalizeText, uid } from '../utils.js';
 
 function resolvePackage(name) {
@@ -50,7 +51,22 @@ export const AppLockService = {
   },
 
   // Attempt to launch the target app. Returns { ok, method }.
+  //
+  // SECURITY: this is the last line of defence. Even though the UI checks the
+  // lock gate first, the service that actually starts another app refuses to do
+  // so unless the session is unlocked and is NOT a decoy session. Keeping the
+  // check here means a future screen cannot accidentally skip it.
   async launch(app) {
+    const gate = LockGate.isUnlocked()
+      ? (LockGate.isDecoy() ? 'decoy' : 'real')
+      : null;
+    if (!gate) {
+      return { ok: false, error: 'Nikloc is locked.', code: 'LOCKED' };
+    }
+    if (gate === 'decoy') {
+      return { ok: false, error: 'App not available.', code: 'DECOY' };
+    }
+
     const plugin = getPlugin('Nikloc');
     if (plugin && plugin.launchApp) {
       const res = await callPlugin('Nikloc', 'launchApp', { packageName: app.packageName });
