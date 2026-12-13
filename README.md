@@ -105,6 +105,12 @@ To preview the **web UI** on desktop:
 npm run serve      # http://localhost:5173
 ```
 
+To run the security smoke tests (headless, ~20s):
+
+```bash
+npm test
+```
+
 ---
 
 ## 🔑 Where to plug in API keys / native permissions
@@ -121,6 +127,29 @@ npm run serve      # http://localhost:5173
   the user via `openDeviceAdminSettings()`).
 
 ---
+
+## 🔓 How unlocking works
+
+There is exactly **one** lock state, and one place that changes it
+(`www/js/services/lockgate.js`). Every unlock method produces the same result:
+
+| Method | Unlocks the app | Unlocks protected apps | Notes |
+|--------|:-:|:-:|---|
+| 6-digit PIN | ✅ | ✅ | Checked before the decoy PIN |
+| Drawn pattern | ✅ | ✅ | Android "pass-through" rule applied |
+| Fingerprint / face | ✅ | ✅ | AndroidX `BiometricPrompt` |
+| Voice passphrase | ✅ | ✅ | Requires an enrolled profile + liveness challenge |
+| Device credential | ✅ | ✅ | PIN/pattern/password via the OS prompt |
+
+The session **relocks** after `sessionLockSeconds` (default 120) of inactivity,
+on "Lock App", on a wrong-credential lockout, and when the app is reopened.
+
+Decoy PIN/pattern → `LockGate.grant('decoy')`: the dashboard is wiped and hidden,
+a fake home screen is shown, and **no** protected app can be opened.
+
+Safety actions (fake call, emergency alert) remain available **while locked** —
+that is when they are needed — and neither reveals protected data nor unlocks
+anything.
 
 ## 🧠 Security notes
 
