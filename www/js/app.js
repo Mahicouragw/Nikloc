@@ -495,7 +495,11 @@ async function startListening() {
     setListenFeedback(`Heard: “${captured.transcript}”`, '');
 
     const route = CommandRouter.route(captured.transcript);
-    if (route.action === 'unlock') {
+    if (route.action === 'fakecall') {
+      // Works while locked too: escaping a situation should not require
+      // unlocking first, and it reveals no protected data.
+      await startFakeCall({ immediate: true });
+    } else if (route.action === 'unlock') {
       await voiceUnlock();
     } else if (route.action === 'launch' && route.app) {
       // The voice command must not bypass the app lock.

@@ -20,6 +20,7 @@ node tests/smoke.mjs   # or run one suite
 | `safety.mjs` | Fake-call lifecycle and the alarm → alert flow, including that silencing without verification is refused |
 | `locked_safety.mjs` | Fake call and emergency alert are usable while locked, and do not unlock anything |
 | `settings.mjs` | Settings modal: safety toggles persist, contacts add/render, decoy PIN, recovery question, device-posture text, arming emergency mode |
+| `router.mjs` | Spoken commands map to the right action ("fake call" is never read as an app launch) |
 
 These are smoke tests, not proof of security. Real verification still requires a
 device: biometric prompts, the SMS send, volume override under Do Not Disturb,

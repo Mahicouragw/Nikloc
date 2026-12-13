@@ -13,7 +13,7 @@ lock layers behind one clean dashboard:
 | 🔢 **PIN & Pattern** | A 6-digit PIN and/or a drawn pattern lock the app *and* every protected app. | `CredentialService` + `LockGate` (PBKDF2 hashes) |
 | 🎭 **Decoy Mode** | A second PIN/pattern opens a fake home screen with dummy apps. | `classifyPin()` → decoy branch |
 | 🆘 **Emergency & Alarm** | Panic trigger → max-volume alarm + live-location alert to trusted contacts. | `DuressService`, `EmergencyService`, native SMS |
-| 📞 **Fake Call** | A realistic incoming-call screen to exit risky situations. | `FakeCallService` + native ring/overlay |
+| 📞 **Fake Call** | A realistic incoming-call screen to exit risky situations — by button, from the lock screen, or by saying "fake call". | `FakeCallService` + native ring/overlay |
 | 🔑 **Recovery** | Security question resets a forgotten PIN/pattern. | `RecoveryService` |
 
 First-time users **must register their voice** before Voice Lock can be used.

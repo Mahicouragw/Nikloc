@@ -2,6 +2,7 @@
 // command-router.js — Map a spoken phrase to an action
 // ----------------------------------------------------------------------------
 // Given a transcript, decide what the user wants:
+//   - "fake call" / "call me"             -> { action: 'fakecall' }
 //   - "unlock" / "open device"            -> { action: 'unlock' }
 //   - "open <protected app>" / its command -> { action: 'launch', app }
 //   - fallback                             -> { action: 'unknown' }
@@ -18,6 +19,17 @@ import { AppLockService } from './applock.js';
 
 const UNLOCK_KEYWORDS = ['unlock', 'open device', 'unlock device', 'lock off'];
 
+// Phrases that start a fake call. Matched by plain inclusion because these are
+// short, distinctive commands where fuzzy matching would cause false positives
+// ("call mom" must NOT trigger a fake call).
+const FAKE_CALL_PHRASES = [
+  'fake call',
+  'test call',
+  'call me',
+  'incoming call',
+  'pretend call'
+];
+
 function matchesUnlock(transcript) {
   const t = normalizeText(transcript);
   return UNLOCK_KEYWORDS.some((k) => similarity(k, t) >= 0.7 || t.includes(k));
@@ -26,6 +38,11 @@ function matchesUnlock(transcript) {
 export const CommandRouter = {
   route(transcript) {
     const t = normalizeText(transcript);
+
+    // Checked before app commands: "call me" must not be read as "open Gmail".
+    if (FAKE_CALL_PHRASES.some((p) => t === p || t.includes(p))) {
+      return { action: 'fakecall' };
+    }
 
     if (matchesUnlock(t)) {
       return { action: 'unlock' };
