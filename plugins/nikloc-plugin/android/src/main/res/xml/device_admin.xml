@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<device-admin>
+<!--
+  Device Admin policies used by Nikloc.
+    force-lock  : DevicePolicyManager.lockNow()            (Screen Lock button)
+    expire-password / limit-password: not requested.
+  NOTE: <force-lock> alone also permits setMaximumTimeToLock() on most API
+  levels; if a device rejects it, enforceQuickLock() reports POLICY_DENIED and
+  the app falls back to its own in-app lock. Nikloc deliberately requests the
+  minimum set of policies so the consent screen stays honest.
+-->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-policies>
         <force-lock />
     </uses-policies>

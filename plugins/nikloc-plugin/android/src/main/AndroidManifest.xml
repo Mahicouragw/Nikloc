@@ -18,6 +18,17 @@
     </application>
 
     <!--
+      Emergency SMS: the receiver lives in the plugin, so the permission it needs
+      is declared here too. Manifest entries are merged into the app, and the
+      permission is only ever requested at runtime when the user arms emergency
+      messaging (see NiklocPlugin.sendEmergencySms).
+    -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- Silent alarm vibration pattern. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!--
       NOTE: To discover/launch arbitrary installed packages Android 11+ requires
       either QUERY_ALL_PACKAGES or explicit <queries> entries. Because Nikloc
       launches apps by an explicitly configured packageName (not by scanning all
