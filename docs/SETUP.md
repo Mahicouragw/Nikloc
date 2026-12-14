@@ -308,8 +308,15 @@ Actions and **replaces** the assets of a single rolling release tagged
 * Pull requests build and run the tests but never publish.
 * Older builds stay in the Actions "Artifacts" tab (30 days) if you need one.
 
-**Signing.** Add these repository secrets (Settings → Secrets → Actions) so the
-APK is release-signed and future updates install cleanly over it:
+**Signing — one key, reused forever.** Every build is signed with the committed
+identity in [`release/`](../release/README.md) (`nikloc-release.keystore` +
+`signing.properties`). On the first run the CI generates it with `keytool` and
+commits it back; every later build reuses the same file, so updates install as
+updates. The workflow verifies the APK's certificate fingerprint against
+`release/signing-key.sha256` on every build.
+
+If you prefer keeping the key in GitHub secrets instead, add these (the workflow
+still supports them):
 
 ```bash
 # one-time, on your machine

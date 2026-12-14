@@ -212,8 +212,9 @@ checksum   → https://github.com/Mahicouragw/Nikloc/releases/latest/download/la
 ```
 
 Because the published `version.json` points at that same permanent `latest.apk`,
-every installed copy can update itself. See
-[docs/SETUP.md §9](docs/SETUP.md) for signing secrets and how to bump a version.
+every installed copy can update itself. Every build is signed with the same
+committed identity ([`release/`](release/README.md)), so updates install over
+older versions. See [docs/SETUP.md §9](docs/SETUP.md) for the release checklist.
 
 ## ⬆️ Updating the app without a store
 

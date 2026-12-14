@@ -409,5 +409,33 @@ Updater._reset();
     `${nameMatch && nameMatch[1]} vs ${CONFIG.appVersion}`);
 }
 
+// ===========================================================================
+// 9. Stable signing identity
+// ---------------------------------------------------------------------------
+// A per-build key would make every APK reject the previous one as an update.
+// The project key must be committed, referenced by build.gradle, and the
+// workflow must never fall back to a debug-signed build.
+// ===========================================================================
+{
+  const { readFileSync, existsSync } = await import('node:fs');
+  const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../.github/workflows/build-android.yml', import.meta.url), 'utf8');
+  const gitignore = readFileSync(new URL('../.gitignore', import.meta.url), 'utf8');
+
+  check('build.gradle reads the committed signing.properties',
+    gradle.includes('release/signing.properties'));
+  check('build.gradle still supports env/keyfile override for CI',
+    gradle.includes('NIKLOC_KEYSTORE_PATH'));
+  check('workflow prepares the keystore before building',
+    workflow.includes('ensure-keystore.sh'));
+  check('workflow builds the release APK (no debug fallback)',
+    workflow.includes('assembleRelease') && !workflow.includes('assembleDebug'));
+  check('workflow verifies the certificate fingerprint',
+    workflow.includes('signing-key.sha256') && workflow.includes('apksigner'));
+  check('keystore is NOT ignored by git',
+    gitignore.includes('!release/nikloc-release.keystore') && gitignore.includes('!release/signing.properties'));
+  check('release folder is documented', existsSync(new URL('../release/README.md', import.meta.url)));
+}
+
 console.log(`\n${pass}/${pass + failed} checks passed`);
 process.exit(failed ? 1 : 0);

@@ -112,36 +112,43 @@ jobs:
           npx cap sync android
 
       # ---- Signing -------------------------------------------------------
-      # Add these 4 repository secrets for stable, updatable builds:
-      #   NIKLOC_KEYSTORE_BASE64    base64 -w0 nikloc-release.keystore
-      #   NIKLOC_KEYSTORE_PASSWORD
-      #   NIKLOC_KEY_ALIAS
-      #   NIKLOC_KEY_PASSWORD
-      # Without them we fall back to a debug-signed build (installable, but the
-      # signing key changes between runs, so in-app updates need a reinstall).
-      - name: Prepare signing key
+      # ONE signing key for every build, reused forever.
+      #
+      # Each CI run is a fresh machine, so the key CANNOT live only in a runner
+      # temp dir — a new key per run would make every APK reject the previous
+      # one as an update ("App not installed").
+      #
+      # The key is committed in release/ (keystore + signing.properties). On the
+      # very first run it does not exist yet: ensure-keystore.sh generates it
+      # with keytool, and we commit it back to this branch so every future build
+      # (and every local build) signs with the SAME identity.
+      - name: Ensure signing key (generate once, then reuse)
         id: signing
-        env:
-          KEYSTORE_B64: ${{ secrets.NIKLOC_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > /tmp/nikloc-release.keystore
-            echo "mode=release" >> "$GITHUB_OUTPUT"
-            echo "Signed release build."
-          else
-            echo "mode=debug" >> "$GITHUB_OUTPUT"
-            echo "::warning::No signing secrets found - publishing a debug-signed APK."
-          fi
+          set -uo pipefail
+          bash .github/scripts/ensure-keystore.sh
+          echo "mode=release" >> "$GITHUB_OUTPUT"
 
-      # Failure output is re-emitted as annotations and into the step summary:
-      # raw job logs live behind a storage host that not every client can reach.
-      - name: Build release APK
-        if: steps.signing.outputs.mode == 'release'
+      # On a push (never on a PR) commit a freshly generated key so it persists.
+      - name: Commit the signing key if it was just created
+        if: github.event_name != 'pull_request'
         env:
-          NIKLOC_KEYSTORE_PATH: /tmp/nikloc-release.keystore
-          NIKLOC_KEYSTORE_PASSWORD: ${{ secrets.NIKLOC_KEYSTORE_PASSWORD }}
-          NIKLOC_KEY_ALIAS: ${{ secrets.NIKLOC_KEY_ALIAS }}
-          NIKLOC_KEY_PASSWORD: ${{ secrets.NIKLOC_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          if ! git status --porcelain -- release/ | grep -q .; then
+            echo "Signing key already committed - nothing to do."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release/
+          git commit -m "chore(signing): add the stable release signing key (one-time)"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "Committed the signing key to ${GITHUB_REF_NAME}."
+
+      - name: Build release APK
+        id: build_apk
         run: |
           set -uo pipefail
           cd android && chmod +x ./gradlew
@@ -150,15 +157,29 @@ jobs:
           bash ../.github/scripts/report-gradle-failure.sh /tmp/gradle.log $STATUS
           exit $STATUS
 
-      - name: Build debug APK
-        if: steps.signing.outputs.mode != 'release'
+      - name: Upload the Gradle log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log
+          path: /tmp/gradle.log
+          if-no-files-found: ignore
+
+      # Fingerprint of the signing certificate must be identical on every build.
+      - name: Verify the APK is signed with the project key
         run: |
           set -uo pipefail
-          cd android && chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --console=plain --stacktrace > /tmp/gradle.log 2>&1
-          STATUS=$?
-          bash ../.github/scripts/report-gradle-failure.sh /tmp/gradle.log $STATUS
-          exit $STATUS
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::release APK missing"; exit 1; }
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" > /tmp/certs.txt 2>&1 || { cat /tmp/certs.txt; exit 1; }
+          cat /tmp/certs.txt
+          EXPECTED=$(cat release/signing-key.sha256 | tr -d ' ' | tr 'a-f' 'A-F')
+          ACTUAL=$(grep -m1 'SHA-256 digest' /tmp/certs.txt | sed 's/.*SHA-256 digest: //' | tr -d ' ' | tr 'a-f' 'A-F')
+          echo "Expected: $EXPECTED"
+          echo "APK:      $ACTUAL"
+          [ "$EXPECTED" = "$ACTUAL" ] || { echo "::error::APK signing certificate does not match release/signing-key.sha256"; exit 1; }
+          echo "Signing key matches the committed identity (safe for in-place updates)."
 
       # ---- Package the artifacts ------------------------------------------
       - name: Prepare APK + manifest
@@ -166,18 +187,13 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
-          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p dist
 
-          if [ "$SIGNING_MODE" = "release" ]; then
-            SRC=android/app/build/outputs/apk/release/app-release.apk
-          else
-            SRC=android/app/build/outputs/apk/debug/app-debug.apk
-          fi
+          SRC=android/app/build/outputs/apk/release/app-release.apk
           test -f "$SRC" || { echo "APK not found at $SRC"; exit 1; }
 
           # `latest.apk` is the permanent asset name: the download URL never changes.
@@ -213,16 +229,6 @@ jobs:
           echo "size=$SIZE" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           cat dist/version.json
-
-      # Always upload the Gradle log so a failure is diagnosable even when the
-      # raw job log is not reachable.
-      - name: Upload Gradle log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-log
-          path: /tmp/gradle.log
-          if-no-files-found: ignore
 
       # Last-resort diagnosis channel: put the log tail in a commit comment,
       # which is readable through the API even when log/artifact storage is not.
@@ -268,7 +274,7 @@ jobs:
             echo ""
             echo "| Item | Value |"
             echo "|---|---|"
-            echo "| Signing | ${{ steps.signing.outputs.mode }} |"
+            echo "| Signing | release, key SHA-256 \`$(cat release/signing-key.sha256)\" |"
             echo "| Size | ${{ steps.package.outputs.size }} bytes |"
             echo "| SHA-256 | \`${{ steps.package.outputs.sha256 }}\` |"
             echo ""

@@ -18,22 +18,34 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // Release signing. Credentials come from environment variables (GitHub
-    // Actions secrets) or from android/gradle.properties — never from git.
-    // Without them the release build is simply unsigned and CI publishes the
-    // debug-signed APK instead, so a build never breaks over a missing key.
+    // Release signing. The keystore lives in release/ at the repo root and is
+    // committed so EVERY build (CI and local) is signed with the same key.
+    // Resolution order:
+    //   1. NIKLOC_KEYSTORE_PATH + env passwords   (GitHub Actions / CI)
+    //   2. android/gradle.properties.local        (a developer's machine)
+    //   3. release/signing.properties + release/nikloc-release.keystore
     signingConfigs {
         release {
-            if (System.getenv("NIKLOC_KEYSTORE_PATH") != null) {
-                storeFile file(System.getenv("NIKLOC_KEYSTORE_PATH"))
-                storePassword System.getenv("NIKLOC_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("NIKLOC_KEY_ALIAS")
-                keyPassword System.getenv("NIKLOC_KEY_PASSWORD")
-            } else if (project.hasProperty("NIKLOC_RELEASE_STORE_FILE")) {
-                storeFile file(project.property("NIKLOC_RELEASE_STORE_FILE"))
-                storePassword project.property("NIKLOC_RELEASE_STORE_PASSWORD")
-                keyAlias project.property("NIKLOC_RELEASE_KEY_ALIAS")
-                keyPassword project.property("NIKLOC_RELEASE_KEY_PASSWORD")
+            def keystorePath = System.getenv("NIKLOC_KEYSTORE_PATH") ?: project.findProperty("NIKLOC_RELEASE_STORE_FILE")
+            def keystorePassword = System.getenv("NIKLOC_KEYSTORE_PASSWORD") ?: project.findProperty("NIKLOC_RELEASE_STORE_PASSWORD")
+            def keyAliasValue = System.getenv("NIKLOC_KEY_ALIAS") ?: project.findProperty("NIKLOC_RELEASE_KEY_ALIAS")
+            def keyPasswordValue = System.getenv("NIKLOC_KEY_PASSWORD") ?: project.findProperty("NIKLOC_RELEASE_KEY_PASSWORD")
+
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAliasValue
+                keyPassword keyPasswordValue
+            } else {
+                def releaseProps = file("../../release/signing.properties")
+                if (releaseProps.exists()) {
+                    def props = new Properties()
+                    releaseProps.withInputStream { props.load(it) }
+                    storeFile file("../../release/" + (props.getProperty("storeFile") ?: "nikloc-release.keystore"))
+                    storePassword props.getProperty("storePassword")
+                    keyAlias props.getProperty("keyAlias")
+                    keyPassword props.getProperty("keyPassword")
+                }
             }
         }
     }
@@ -42,8 +54,12 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            // Only attach the signing config when a keystore was actually provided.
-            if (System.getenv("NIKLOC_KEYSTORE_PATH") != null || project.hasProperty("NIKLOC_RELEASE_STORE_FILE")) {
+            // Attach the signing config whenever a keystore resolves; if none
+            // exists the release build stays unsigned instead of failing.
+            def hasKeystore = System.getenv("NIKLOC_KEYSTORE_PATH") != null \
+                || project.hasProperty("NIKLOC_RELEASE_STORE_FILE") \
+                || file("../../release/signing.properties").exists()
+            if (hasKeystore) {
                 signingConfig signingConfigs.release
             }
         }

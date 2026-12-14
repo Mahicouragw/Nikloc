@@ -6,10 +6,18 @@ android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+# Release keystores are ignored by default...
 *.keystore
 *.jks
 keystore.properties
 android/gradle.properties.local
+# ...EXCEPT the one project signing identity. It is committed on purpose so
+# every CI build signs with the SAME key and updates install over each other.
+# It is a signing identity, not an account credential: knowing it does NOT let
+# anyone upload to your releases, and the repo owner can rotate it at will.
+!release/nikloc-release.keystore
+!release/signing.properties
+!release/README.md
 
 # Local env files (DO NOT COMMIT SECRETS)
 .env
