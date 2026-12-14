@@ -27,6 +27,7 @@ export const Nikloc = registerPlugin('Nikloc', {
     stopPanicDetection: NOT_IMPLEMENTED,
     configureEmergencyContacts: NOT_IMPLEMENTED,
     sendEmergencySms: NOT_IMPLEMENTED,
+    setLockedState: NOT_IMPLEMENTED,
     getSecurityPosture: NOT_IMPLEMENTED,
     enforceQuickLock: NOT_IMPLEMENTED,
     openAppSettings: NOT_IMPLEMENTED,

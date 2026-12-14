@@ -3,6 +3,7 @@
 // ----------------------------------------------------------------------------
 // Given a transcript, decide what the user wants:
 //   - "fake call" / "call me"             -> { action: 'fakecall' }
+//   - "forgot pin" / "reset pin"          -> { action: 'recover' }
 //   - "unlock" / "open device"            -> { action: 'unlock' }
 //   - "open <protected app>" / its command -> { action: 'launch', app }
 //   - fallback                             -> { action: 'unknown' }
@@ -30,6 +31,33 @@ const FAKE_CALL_PHRASES = [
   'pretend call'
 ];
 
+// Phrases that start the forgot-credentials recovery flow. Matched by plain
+// inclusion for the same reason as fake-call phrases: "remember my pin" must
+// not trigger a reset, and the phrase is short and distinctive.
+const RECOVERY_PHRASES = [
+  'forgot pin',
+  'forgot my pin',
+  'forgot the pin',
+  'forgot pattern',
+  'forgot my pattern',
+  'forgot password',
+  'forgot my password',
+  'reset pin',
+  'reset my pin',
+  'reset the pin',
+  'reset pattern',
+  'reset my pattern',
+  'reset password',
+  'recover access',
+  'password recovery',
+  'pin recovery'
+];
+
+function matchesRecovery(transcript) {
+  const t = normalizeText(transcript);
+  return RECOVERY_PHRASES.some((p) => t === p || t.includes(p));
+}
+
 function matchesUnlock(transcript) {
   const t = normalizeText(transcript);
   return UNLOCK_KEYWORDS.some((k) => similarity(k, t) >= 0.7 || t.includes(k));
@@ -42,6 +70,12 @@ export const CommandRouter = {
     // Checked before app commands: "call me" must not be read as "open Gmail".
     if (FAKE_CALL_PHRASES.some((p) => t === p || t.includes(p))) {
       return { action: 'fakecall' };
+    }
+
+    // Checked before "unlock": "forgot pin" contains neither, but a longer
+    // utterance could contain both.
+    if (matchesRecovery(t)) {
+      return { action: 'recover' };
     }
 
     if (matchesUnlock(t)) {

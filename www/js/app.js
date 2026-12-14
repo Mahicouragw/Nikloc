@@ -32,7 +32,8 @@ const state = {
   listening: false,
   abort: null,
   decoy: false,          // decoy surface is showing
-  enrollingPattern: null // pending pattern capture ('main' | 'decoy' | 'recover')
+  enrollingPattern: null, // pending pattern capture ('main' | 'decoy' | 'recover')
+  pendingLaunch: null     // protected app waiting behind the lock screen
 };
 
 // Decoy home screen contents: harmless apps only. The real protected-app list
@@ -70,12 +71,11 @@ async function init() {
     DuressService.enableShakeTrigger().catch(() => {});
   }
 
-  // Lock immediately when a credential exists — the app must never open onto
-  // the dashboard just because localStorage survived a restart.
-  if (LockGate.isConfigured() && !LockGate.isUnlocked()) {
-    $('#dashboard').hidden = true;
-    LockScreen.show();
-  } else if (state.profiles.length === 0) {
+  // The lock screen appears when a protected app is opened (or the user taps
+  // "Lock App"), NOT on every launch: the dashboard itself holds no secrets
+  // and locking at startup only got in the way. Every path that could reveal
+  // or launch something protected goes through LockGate and shows the lock.
+  if (state.profiles.length === 0) {
     toast('Register your voice to enable Voice Lock.', 'info');
   }
 
@@ -121,12 +121,12 @@ function initLockScreen() {
       $('#dashboard').hidden = false;
       toast('Unlocked.', 'success');
       renderAll();
+      continuePendingLaunch();
     },
     onDecoy: () => enterDecoyMode(),
     onVoice: () => {
-      LockScreen.hide();
-      voiceUnlock().finally(() => {
-        if (!LockGate.isUnlocked()) LockScreen.show();
+      voiceUnlockOrCommand().finally(() => {
+        if (!LockGate.isUnlocked() && !LockScreen.isVisible()) LockScreen.show();
       });
     },
     // Both are safe while locked: they reveal no protected data and do not
@@ -147,11 +147,23 @@ function initLockScreen() {
 
   LockGate.onLockStateChange(({ unlocked }) => {
     if (!unlocked) $('#dashboard').hidden = true;
+    else $('#dashboard').hidden = false;
   });
+}
+
+// Called after ANY successful unlock (PIN/pattern on the lock screen, the
+// biometric button, or voice): if the lock appeared because a protected app was
+// opened, finish that launch now.
+function continuePendingLaunch() {
+  const pending = state.pendingLaunch;
+  state.pendingLaunch = null;
+  if (pending) launchApp(pending);
 }
 
 function onLocked(reason) {
   DuressService.stopTracking?.();
+  LockGate.lock();
+  $('#dashboard').hidden = true;
   LockScreen.show(reason || '');
   renderAll();
 }
@@ -161,6 +173,8 @@ function onLocked(reason) {
 // ===========================================================================
 function enterDecoyMode() {
   state.decoy = true;
+  // A decoy session must never resume a protected-app launch queued before it.
+  state.pendingLaunch = null;
 
   // Hide the real dashboard AND wipe the data-bearing parts of it. Hiding is
   // not enough on its own: a decoy viewer can inspect the DOM or use
@@ -435,6 +449,49 @@ async function startRegistration() {
 }
 
 // ===========================================================================
+// Voice unlock / recovery command from the lock screen mic key
+// ---------------------------------------------------------------------------
+// The lock screen mic key first listens for a command: saying "forgot pin"
+// (or "reset pin") opens the recovery flow. Anything else falls through to the
+// normal passphrase voice-unlock challenge.
+// ===========================================================================
+async function voiceUnlockOrCommand() {
+  if (!isSupported('voice')) {
+    toast('Voice input is unavailable on this device.', 'error');
+    return;
+  }
+  showOverlay('Listening…', 'Say “forgot pin” or your unlock phrase');
+  setListenFeedback('Listening…', '');
+  let transcript = '';
+  try {
+    const captured = await VoiceService.captureSpeech({ timeoutMs: 8000 });
+    transcript = captured.transcript || '';
+  } catch (e) {
+    hideOverlay();
+    toast('Listen error: ' + (e.message || e), 'error');
+    return;
+  }
+  hideOverlay();
+
+  if (transcript) {
+    const route = CommandRouter.route(transcript);
+    if (route.action === 'recover') {
+      if (!LockScreen.isVisible()) LockScreen.show();
+      LockScreen.openRecovery();
+      return;
+    }
+    if (route.action === 'fakecall') {
+      await startFakeCall({ immediate: true });
+      if (!LockScreen.isVisible()) LockScreen.show();
+      return;
+    }
+  }
+
+  // Not a recovery command: run the normal voice unlock challenge.
+  await voiceUnlock();
+}
+
+// ===========================================================================
 // Voice unlock
 // ===========================================================================
 async function voiceUnlock() {
@@ -464,6 +521,7 @@ async function voiceUnlock() {
       if (LockScreen.isVisible()) LockScreen.hide();
       toast('Voice verified — unlocked!', 'success');
       setListenFeedback('✅ Voice verified', 'ok');
+      continuePendingLaunch();
     } else {
       const n = Storage.getVoiceFailures() + 1;
       Storage.setVoiceFailures(n);
@@ -516,6 +574,12 @@ async function startListening() {
       // Works while locked too: escaping a situation should not require
       // unlocking first, and it reveals no protected data.
       await startFakeCall({ immediate: true });
+    } else if (route.action === 'recover') {
+      // "forgot pin" / "reset pin" opens the recovery flow (security question,
+      // current pattern, or biometrics). No secrets are revealed by the modal.
+      setListenFeedback('Opening recovery…', '');
+      if (!LockScreen.isVisible()) onLocked('Recover access');
+      LockScreen.openRecovery();
     } else if (route.action === 'unlock') {
       await voiceUnlock();
     } else if (route.action === 'launch' && route.app) {
@@ -595,11 +659,14 @@ async function verifySpeakerForProtectedApp(app) {
 // never opened without a successful voice (or biometric) check.
 // ===========================================================================
 async function launchProtectedApp(app) {
-  // Gate 1: the app itself must be unlocked (PIN/pattern/biometric session).
-  // Gate 2: the speaker behind a voice command must be enrolled (below).
+  // Opening a protected app is what puts the lock screen up. Any configured
+  // method (PIN, pattern, fingerprint, face, voice) unlocks it, then the
+  // launch continues automatically (see onUnlocked -> state.pendingLaunch).
   const gate = await LockGate.requireUnlocked();
   if (!gate) {
-    onLocked('Unlock to open protected apps');
+    state.pendingLaunch = app;
+    LockGate.lock();
+    onLocked(`Unlock to open ${app.name}`);
     return;
   }
   if (gate === 'decoy') {
@@ -608,8 +675,7 @@ async function launchProtectedApp(app) {
     return;
   }
 
-  const authorized = await verifySpeakerForProtectedApp(app);
-  if (authorized) await launchApp(app);
+  await launchApp(app);
 }
 
 async function launchApp(app) {
@@ -1098,6 +1164,8 @@ function openSettings() {
   $('#set-extra-voices').checked = !!s.allowExtraVoices;
   $('#set-liveness').checked = CONFIG.voiceLivenessChallenge;
   $('#set-screen-on-close').checked = !!s.screenOnClose;
+  const hardLockBox = $('#set-hard-lock');
+  if (hardLockBox) hardLockBox.checked = s.hardLock !== false;
   showModal('#modal-settings');
 
   $('#set-extra-voices').onchange = (e) => {
@@ -1114,6 +1182,15 @@ function openSettings() {
   $('#set-screen-on-close').onchange = (e) => {
     Storage.setSettings({ screenOnClose: e.target.checked });
   };
+  const hardLockToggle = $('#set-hard-lock');
+  if (hardLockToggle) {
+    hardLockToggle.onchange = (e) => {
+      Storage.setSettings({ hardLock: e.target.checked });
+      toast(e.target.checked
+        ? 'Hard lock on: shade and Home/Recents blocked while locked.'
+        : 'Hard lock off: shade is hidden only (best effort).', 'info');
+    };
+  }
 
   bindSettingsSafety();
   renderSettingsSafety();
@@ -1338,13 +1415,19 @@ function renderSettingsSafety() {
         posture.textContent =
           `Device lock screen: ${p.deviceSecure ? 'set' : 'NOT set'} · ` +
           `Device Admin: ${p.deviceAdminActive ? 'active' : 'not enabled'} · ` +
+          `Back button blocked while locked: yes · ` +
+          `Notification shade: ${p.canBlockNotificationShade
+            ? 'blocked (lock-task / Device Owner)'
+            : 'hidden only (full block needs Device Owner)'} · ` +
           'Power-menu blocking: not possible for third-party apps ' +
           '(Android gives no API for it).';
       });
     } else {
       posture.textContent =
-        'Power-menu blocking and network-toggle blocking from the lock screen ' +
-        'require an OEM/enterprise policy — Android does not expose those to normal apps.';
+        'On the Android build, the Back button/gesture is blocked while the lock ' +
+        'screen is up and the system bars are hidden. Fully blocking the ' +
+        'notification shade and the power menu requires Device Owner / OEM ' +
+        'management — Android does not expose those to normal apps.';
     }
   }
 }

@@ -93,22 +93,38 @@ public class NiklocPlugin extends Plugin {
     // ---------------------------------------------------------------------
     @PluginMethod
     public void checkBiometry(PluginCall call) {
-        BiometricManager bm = BiometricManager.from(getContext());
-        int result = bm.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK
-                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-
-        boolean available = result == BiometricManager.BIOMETRIC_SUCCESS;
         JSObject ret = new JSObject();
-        ret.put("isAvailable", available);
-        ret.put("reason", available ? "" : reasonFor(result));
-        ret.put("strongBiometry", true);
-        ret.put("hasDeviceCredential", hasDeviceCredential());
-        ret.put("biometryType", "biometric");
-        // Android does not reliably expose face vs fingerprint; report both so
-        // the UI can offer them and the OS picks the enrolled modality.
-        ret.put("biometryTypes", new Object[] { "fingerprint", "face" });
-        call.resolve(ret);
+        try {
+            BiometricManager bm = BiometricManager.from(getContext());
+            int result;
+            try {
+                result = bm.canAuthenticate(
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+            } catch (Throwable unsupported) {
+                // Some pre-API-30 stacks reject the combined mask; retry biometric-only.
+                result = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);
+            }
+
+            boolean available = result == BiometricManager.BIOMETRIC_SUCCESS;
+            ret.put("isAvailable", available);
+            ret.put("reason", available ? "" : reasonFor(result));
+            ret.put("strongBiometry", true);
+            ret.put("hasDeviceCredential", hasDeviceCredential());
+            ret.put("biometryType", "biometric");
+            // Android does not reliably expose face vs fingerprint; report both so
+            // the UI can offer them and the OS picks the enrolled modality.
+            ret.put("biometryTypes", new Object[] { "fingerprint", "face" });
+            call.resolve(ret);
+        } catch (Throwable t) {
+            // Never throw from a plugin method: Capacitor rethrows on its
+            // handler thread and kills the process.
+            ret.put("isAvailable", false);
+            ret.put("reason", "Biometric check failed: " + t.getMessage());
+            ret.put("hasDeviceCredential", hasDeviceCredential());
+            ret.put("biometryTypes", new Object[0]);
+            call.resolve(ret);
+        }
     }
 
     private String reasonFor(int code) {
@@ -132,65 +148,179 @@ public class NiklocPlugin extends Plugin {
     // ---------------------------------------------------------------------
     // Prompt the user with Android BiometricPrompt.
     //   options: { reason, allowDeviceCredential=true, useBiometric=true }
+    //
+    // Capacitor invokes @PluginMethod methods on its own background
+    // HandlerThread ("CapacitorPlugins"). BiometricPrompt attaches a Fragment
+    // to the host FragmentActivity, which MUST happen on the UI thread — doing
+    // it off-thread throws, and Capacitor rethrows any plugin exception on its
+    // handler thread, killing the whole process. So:
+    //   1. everything below runs on the UI thread via activity.runOnUiThread,
+    //   2. the whole body is wrapped in try/catch -> call.reject (never throw),
+    //   3. the authenticator combination is chosen per API level and falls back
+    //      if androidx rejects it (PromptInfo.Builder.build() throws
+    //      IllegalArgumentException for unsupported combinations),
+    //   4. concurrent prompts are refused instead of starting a second one.
     // ---------------------------------------------------------------------
+    private volatile boolean biometricPromptActive = false;
+
     @PluginMethod
-    public void authenticateBiometric(PluginCall call) {
-        String reason = call.getString("reason", "Authenticate to continue");
-        boolean allowDeviceCredential = call.getBoolean("allowDeviceCredential", true);
-        boolean useBiometric = call.getBoolean("useBiometric", true);
+    public void authenticateBiometric(final PluginCall call) {
+        try {
+            final Activity activity = getActivity();
+            if (!(activity instanceof FragmentActivity)) {
+                call.reject("Biometric prompt requires an AppCompatActivity host.", "NO_ACTIVITY");
+                return;
+            }
+            if (activity.isFinishing()
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed())) {
+                call.reject("The app is not in the foreground.", "NO_ACTIVITY");
+                return;
+            }
 
-        Activity activity = getActivity();
-        if (!(activity instanceof FragmentActivity)) {
-            call.reject("Biometric prompt requires an AppCompatActivity host.", "NO_ACTIVITY");
-            return;
-        }
-        FragmentActivity fragmentActivity = (FragmentActivity) activity;
+            final FragmentActivity fragmentActivity = (FragmentActivity) activity;
+            final String reason = call.getString("reason", "Authenticate to continue");
+            final boolean allowDeviceCredential = call.getBoolean("allowDeviceCredential", true);
+            final boolean useBiometric = call.getBoolean("useBiometric", true);
 
-        int authenticators;
-        if (allowDeviceCredential) {
-            authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK
-                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
-        } else {
-            authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK;
-        }
-
-        BiometricPrompt.PromptInfo.Builder infoBuilder = new BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Nikloc")
-                .setDescription(reason)
-                .setAllowedAuthenticators(authenticators);
-
-        if (!allowDeviceCredential) {
-            // Without device-credential fallback we must offer a cancel button.
-            infoBuilder.setNegativeButtonText("Cancel");
-        }
-
-        BiometricPrompt.PromptInfo promptInfo = infoBuilder.build();
-
-        BiometricPrompt prompt = new BiometricPrompt(fragmentActivity,
-                ContextCompat.getMainExecutor(getContext()),
-                new BiometricPrompt.AuthenticationCallback() {
-                    @Override
-                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                        JSObject ret = new JSObject();
-                        ret.put("verified", true);
-                        call.resolve(ret);
+            activity.runOnUiThread(() -> {
+                try {
+                    if (biometricPromptActive) {
+                        call.reject("An authentication prompt is already showing.", "IN_PROGRESS");
+                        return;
+                    }
+                    if (fragmentActivity.isFinishing() || fragmentActivity.isDestroyed()) {
+                        call.reject("The app is not in the foreground.", "NO_ACTIVITY");
+                        return;
+                    }
+                    if (fragmentActivity.getSupportFragmentManager().isStateSaved()) {
+                        call.reject("The screen is not ready for authentication.", "NOT_READY");
+                        return;
                     }
 
-                    @Override
-                    public void onAuthenticationError(int errorCode, CharSequence errString) {
-                        // User cancel is not a hard failure for callers; we still
-                        // reject but include the code so the UI can distinguish.
-                        call.reject(errString != null ? errString.toString() : "Authentication error",
-                                String.valueOf(errorCode));
+                    BiometricPrompt.PromptInfo promptInfo = buildPromptInfo(
+                            reason, allowDeviceCredential, useBiometric);
+                    if (promptInfo == null) {
+                        call.reject("No usable biometric or device credential on this device.",
+                                "NOT_AVAILABLE");
+                        return;
                     }
 
-                    @Override
-                    public void onAuthenticationFailed() {
-                        // Transient failure; wait for success or final error.
-                    }
-                });
+                    biometricPromptActive = true;
+                    BiometricPrompt prompt = new BiometricPrompt(fragmentActivity,
+                            ContextCompat.getMainExecutor(getContext()),
+                            new BiometricPrompt.AuthenticationCallback() {
+                                @Override
+                                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                                    biometricPromptActive = false;
+                                    JSObject ret = new JSObject();
+                                    ret.put("verified", true);
+                                    call.resolve(ret);
+                                }
 
-        prompt.authenticate(promptInfo);
+                                @Override
+                                public void onAuthenticationError(int errorCode, CharSequence errString) {
+                                    biometricPromptActive = false;
+                                    // User cancel is not a hard failure for callers; we still
+                                    // reject but include the code so the UI can distinguish.
+                                    call.reject(errString != null ? errString.toString() : "Authentication error",
+                                            String.valueOf(errorCode));
+                                }
+
+                                @Override
+                                public void onAuthenticationFailed() {
+                                    // Transient failure; wait for success or final error.
+                                }
+                            });
+
+                    prompt.authenticate(promptInfo);
+                } catch (Throwable t) {
+                    biometricPromptActive = false;
+                    call.reject("Authentication could not start: " + t.getMessage(), "PROMPT_ERROR");
+                }
+            });
+        } catch (Throwable t) {
+            call.reject("Authentication could not start: " + t.getMessage(), "PROMPT_ERROR");
+        }
+    }
+
+    /**
+     * Build a PromptInfo that androidx.biometric accepts on this API level.
+     * Returns null when neither biometrics nor a device credential are usable.
+     */
+    private BiometricPrompt.PromptInfo buildPromptInfo(
+            String reason, boolean allowDeviceCredential, boolean useBiometric) {
+        // Try the richest combination first and degrade gracefully. Every
+        // builder.build() can throw IllegalArgumentException on a given API
+        // level, so each attempt is guarded independently.
+        boolean canBio;
+        try {
+            canBio = BiometricManager.from(getContext()).canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Throwable t) {
+            canBio = false;
+        }
+        boolean canCredential = allowDeviceCredential && hasDeviceCredential();
+
+        if (useBiometric && canBio && canCredential) {
+            BiometricPrompt.PromptInfo info = tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL));
+            if (info != null) return info;
+            // Pre-API-30 style fallback (deprecated but supported everywhere).
+            info = tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setDeviceCredentialAllowed(true));
+            if (info != null) return info;
+        }
+
+        if (useBiometric && canBio) {
+            BiometricPrompt.PromptInfo info = tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    .setNegativeButtonText("Cancel"));
+            if (info != null) return info;
+            // Some API-28/29 stacks only accept the legacy biometric-only shape.
+            info = tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setDeviceCredentialAllowed(false)
+                    .setNegativeButtonText("Cancel"));
+            if (info != null) return info;
+        }
+
+        if (canCredential) {
+            // Device credential only.
+            BiometricPrompt.PromptInfo info = tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL));
+            if (info != null) return info;
+            return tryBuild(reason, () -> new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Nikloc")
+                    .setDescription(reason)
+                    .setDeviceCredentialAllowed(true));
+        }
+
+        return null;
+    }
+
+    private interface PromptBuilderFactory {
+        BiometricPrompt.PromptInfo.Builder create();
+    }
+
+    /** Build a PromptInfo, returning null instead of throwing on unsupported devices/APIs. */
+    private BiometricPrompt.PromptInfo tryBuild(String reason, PromptBuilderFactory factory) {
+        try {
+            return factory.create().build();
+        } catch (Throwable t) {
+            android.util.Log.w("Nikloc", "BiometricPrompt option rejected: " + t.getMessage());
+            return null;
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -229,7 +359,7 @@ public class NiklocPlugin extends Plugin {
     // Launch a protected app by package name.
     // ---------------------------------------------------------------------
     @PluginMethod
-    public void launchApp(PluginCall call) {
+    public void launchApp(final PluginCall call) {
         String packageName = call.getString("packageName");
         if (packageName == null || packageName.isEmpty()) {
             call.reject("Missing required option: packageName");
@@ -237,7 +367,7 @@ public class NiklocPlugin extends Plugin {
         }
 
         PackageManager pm = getContext().getPackageManager();
-        Intent launch = pm.getLaunchIntentForPackage(packageName);
+        final Intent launch = pm.getLaunchIntentForPackage(packageName);
         if (launch == null) {
             JSObject ret = new JSObject();
             ret.put("ok", false);
@@ -247,20 +377,35 @@ public class NiklocPlugin extends Plugin {
         }
 
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        try {
-            getContext().startActivity(launch);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("error", "Could not launch app: " + e.getMessage());
-            call.resolve(ret);
-            return;
-        }
 
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("method", "native");
-        call.resolve(ret);
+        final Runnable start = () -> {
+            try {
+                getContext().startActivity(launch);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("method", "native");
+                call.resolve(ret);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", "Could not launch app: " + e.getMessage());
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("Could not launch app: " + t.getMessage(), "LAUNCH_FAILED");
+            }
+        };
+
+        // If the lock screen is using lock-task/screen-pinning, leave it first:
+        // Android refuses to start another app's task while pinned.
+        try {
+            Activity activity = getActivity();
+            if (activity instanceof LockUiHost) {
+                ((LockUiHost) activity).exitLockTaskThen(start);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        start.run();
     }
 
     // ---------------------------------------------------------------------
@@ -484,6 +629,76 @@ public class NiklocPlugin extends Plugin {
     }
 
     // =====================================================================
+    // Lock-screen hardening — drive the host Activity's native UI state.
+    //
+    //   setLockedState({ locked: true })
+    //       -> the host Activity swallows Back/back-gesture, hides the system
+    //          bars (best-effort shade block), and enters lock-task mode when
+    //          Nikloc is allowlisted (Device Owner).
+    //   setLockedState({ locked: false }) restores everything.
+    //
+    // WebView JS cannot intercept the system Back button or the notification
+    // shade; this is the one path that can.
+    // =====================================================================
+    @PluginMethod
+    public void setLockedState(final PluginCall call) {
+        final boolean locked = Boolean.TRUE.equals(call.getBoolean("locked", false));
+        final boolean hardLock = Boolean.TRUE.equals(call.getBoolean("hardLock", false));
+        final Activity activity = getActivity();
+        if (activity == null) {
+            // Nothing to harden: resolve so callers do not log a spurious error.
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "NO_ACTIVITY");
+            call.resolve(ret);
+            return;
+        }
+        try {
+            if (activity instanceof LockUiHost) {
+                activity.runOnUiThread(() -> {
+                    try {
+                        ((LockUiHost) activity).setLockedUi(locked, hardLock);
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("locked", locked);
+                        ret.put("lockTaskAllowed", isLockTaskPermitted());
+                        call.resolve(ret);
+                    } catch (Throwable t) {
+                        call.reject("Could not apply lock state: " + t.getMessage(), "LOCK_UI_ERROR");
+                    }
+                });
+            } else {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("reason", "HOST_UNSUPPORTED");
+                call.resolve(ret);
+            }
+        } catch (Throwable t) {
+            call.reject("Could not apply lock state: " + t.getMessage(), "LOCK_UI_ERROR");
+        }
+    }
+
+    /** True when lock-task mode is allowlisted (Device Owner / screen pinning). */
+    private boolean isLockTaskPermitted() {
+        try {
+            DevicePolicyManager manager = dpm();
+            return manager != null && manager.isLockTaskPermitted(getContext().getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** True when Nikloc is the Device Owner (needed for real kiosk-style lock task). */
+    private boolean isDeviceOwner() {
+        try {
+            DevicePolicyManager manager = dpm();
+            return manager != null && manager.isDeviceOwnerApp(getContext().getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // =====================================================================
     // Security / lock-screen posture (Power-Off & network protection)
     // =====================================================================
     @PluginMethod
@@ -503,12 +718,16 @@ public class NiklocPlugin extends Plugin {
 
         ret.put("deviceSecure", secure);
         ret.put("deviceAdminActive", admin);
+        ret.put("deviceOwner", isDeviceOwner());
         ret.put("powerKeyShortcutSupported", powerShortcut);
         ret.put("canBlockPowerMenu", false); // no public Android API (see README)
+        ret.put("canBlockBackButton", true); // native OnBackPressedDispatcher, while locked
+        ret.put("canBlockNotificationShade", isLockTaskPermitted());
         ret.put("note",
-                "Android does not let apps block the power menu or the quick-settings "
-                + "toggles from the lock screen. Nikloc can lock the device and detect "
-                + "attempts, but blocking requires an OEM/enterprise MDM policy.");
+                "While Nikloc's lock screen is showing, the Back button/gesture is blocked and the "
+                + "system bars are hidden (immersive). Android only lets an app block the notification "
+                + "shade completely in lock-task mode, which requires Device Owner provisioning "
+                + "(adb shell dpm set-device-owner). The power menu cannot be blocked by any app.");
         call.resolve(ret);
     }
 

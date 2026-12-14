@@ -233,11 +233,23 @@ reveals that a decoy was used. If Emergency mode is armed the app sends a
 `duress` alert **silently**.
 
 ### Forgot credentials
-1. Lock screen → **Forgot credentials?** (only shown when a question exists).
-2. Answer the security question (case-insensitive, peppered hash).
+1. Lock screen → **Forgot credentials?** (or say **“forgot pin”** / **“reset pin”**;
+   the lock screen mic key and the voice-command bar both route to it).
+2. Confirm it is you with any configured gate: the security question
+   (case-insensitive, peppered hash), the **current pattern** (decoy refused), or
+   a **fingerprint/face/device-credential** prompt.
 3. Wrong answers: 5 → 15-minute lockout; after 3, biometrics are required first.
-4. Verified → set a new 6-digit PIN (or draw a new pattern).
+4. Verified → set a new 6-digit PIN or draw a new pattern.
 5. Resets clear the credential/voice failure counters and are logged in Settings.
+
+### Lock screen behaviour
+- The lock screen appears when a **protected app is opened** (or on *Lock App*),
+  not on every launch. Only configured methods are shown.
+- While locked, **Back/back-gesture is blocked natively** and the system bars are
+  hidden. **Hard lock** (Settings, default on) also uses screen pinning /
+  lock-task so the notification shade and Home/Recents are blocked; Android asks
+  to confirm pinning once unless Nikloc is **Device Owner** (then it is silent).
+  The plugin leaves lock-task automatically before launching a protected app.
 
 ---
 

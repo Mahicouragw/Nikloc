@@ -4,7 +4,12 @@
 // Setup:   the user picks a security question and saves an answer. The answer is
 //          stored only as a salted PBKDF2 hash (peppered — see crypto.js).
 // Unlock:  if the PIN/pattern is forgotten, the lock screen offers
-//          "Forgot credentials?" → answer verification → choose a new credential.
+//          "Forgot credentials?" → verify it is you, then choose a new
+//          credential. Identity can be proven with any of:
+//            * the security question answer,
+//            * the other configured pattern (draw the current pattern), or
+//            * a device biometric / device credential (fingerprint / face).
+//          "Forgot pin" spoken as a voice command opens the same flow.
 //
 // Safeguards (a security question alone is weak, so it is not enough on its own):
 //   * 5 wrong answers locks recovery for 15 minutes.
@@ -137,6 +142,79 @@ export const RecoveryService = {
     // Success clears the counter and opens a short reset window.
     setState({ attempts: 0, lockedUntil: 0, verifiedUntil: Date.now() + 10 * 60 * 1000 });
     return { ok: true };
+  },
+
+  /**
+   * Step 1 (alternative): prove identity by drawing the CURRENT configured
+   * pattern. Only the real pattern counts — the decoy pattern must never grant
+   * a credential reset. Same lockout rules as the security answer.
+   * @returns {Promise<{ok:boolean, error?:string}>}
+   */
+  async verifyPattern(seq) {
+    if (this.isLockedOut()) {
+      const mins = Math.ceil(this.lockoutRemainingMs() / 60000);
+      return { ok: false, error: `Too many attempts. Try again in ${mins} minute(s).` };
+    }
+    if (!CredentialService.hasPattern()) {
+      return { ok: false, error: 'No pattern is configured. Use another recovery method.' };
+    }
+
+    // Calling the real classification: decoy pattern returns 'decoy' -> refused.
+    const kind = await CredentialService.classifyPattern(seq);
+    if (kind !== 'real') {
+      const attempts = this.attemptCount() + 1;
+      const patch = { attempts };
+      if (attempts >= MAX_ANSWER_ATTEMPTS) {
+        patch.lockedUntil = Date.now() + LOCKOUT_MS;
+        patch.attempts = 0;
+      }
+      setState(patch);
+      const left = Math.max(0, MAX_ANSWER_ATTEMPTS - attempts);
+      return {
+        ok: false,
+        error: left > 0
+          ? `That pattern does not match. ${left} attempt(s) left.`
+          : 'Too many attempts. Recovery is locked for 15 minutes.'
+      };
+    }
+
+    setState({ attempts: 0, lockedUntil: 0, verifiedUntil: Date.now() + 10 * 60 * 1000 });
+    return { ok: true };
+  },
+
+  /**
+   * Step 1 (alternative): prove identity with a device biometric / device
+   * credential prompt (fingerprint, face or the device PIN).
+   * @returns {Promise<{ok:boolean, error?:string, code?:string}>}
+   */
+  async verifyBiometric(reason = 'Confirm it is you to reset your PIN') {
+    if (this.isLockedOut()) {
+      const mins = Math.ceil(this.lockoutRemainingMs() / 60000);
+      return { ok: false, error: `Too many attempts. Try again in ${mins} minute(s).` };
+    }
+    const bio = await BiometricService.authenticateAny(reason);
+    if (!bio.ok) {
+      return {
+        ok: false,
+        code: bio.code,
+        error: bio.code === 'USER_CANCEL'
+          ? 'Cancelled.'
+          : 'Biometric confirmation failed.'
+      };
+    }
+    setState({ attempts: 0, lockedUntil: 0, verifiedUntil: Date.now() + 10 * 60 * 1000 });
+    return { ok: true };
+  },
+
+  /** Which recovery gates are usable right now (for the modal UI). */
+  availableGates() {
+    const bio = Capabilities.biometric || {};
+    return {
+      question: this.hasRecovery(),
+      pattern: CredentialService.hasPattern(),
+      biometric: !!(bio.available && (bio.fingerprint || bio.face)) ||
+        !!bio.deviceCredential
+    };
   },
 
   /** True when an answer was verified recently enough to allow a reset. */

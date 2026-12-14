@@ -358,8 +358,14 @@ check('download before check is refused', early.ok === false && calls.length ===
 // ===========================================================================
 setNative(false);
 // In a browser there is no native plugin, so the fallback version is
-// CONFIG.appVersion; publish something strictly newer than it.
-const webNewer = { ...manifestDoc, version_name: '1.2', version_code: 3 };
+// CONFIG.appVersion; publish something strictly newer than it (derived from
+// the config so a version bump never breaks this check).
+const [maj = 1, min = 0] = String(CONFIG.appVersion || '0.0').split('.').map(Number);
+const webNewer = {
+  ...manifestDoc,
+  version_name: `${maj}.${min + 1}`,
+  version_code: 1000 + maj * 100 + min + 1
+};
 manifestBody = JSON.stringify(webNewer);
 CONFIG.updateManifestUrl = 'https://example.com/version.json';
 Updater._reset();

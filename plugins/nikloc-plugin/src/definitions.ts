@@ -107,10 +107,28 @@ export interface EmergencyContactsOptions {
 export interface SecurityPosture {
   deviceSecure: boolean;
   deviceAdminActive: boolean;
+  /** True only when Nikloc is provisioned as Device Owner. */
+  deviceOwner?: boolean;
   powerKeyShortcutSupported: boolean;
   /** Always false: Android exposes no API to block the power menu. */
   canBlockPowerMenu: boolean;
+  /** True: Back/back-gesture is swallowed natively while the lock screen is up. */
+  canBlockBackButton?: boolean;
+  /** True only in lock-task mode (Device Owner allowlisted). */
+  canBlockNotificationShade?: boolean;
   note: string;
+}
+
+export interface SetLockedStateOptions {
+  /** true while Nikloc's own lock screen is visible, false when it hides. */
+  locked: boolean;
+}
+
+export interface SetLockedStateResult {
+  ok: boolean;
+  locked?: boolean;
+  lockTaskAllowed?: boolean;
+  reason?: string;
 }
 
 export interface NiklocPlugin {
@@ -159,6 +177,12 @@ export interface NiklocPlugin {
     detail: string;
   }>;
 
+  /**
+   * Native lock-screen hardening while Nikloc's own lock screen is showing:
+   * blocks the Back button/gesture, hides the system bars (best-effort shade
+   * block), and enters lock-task mode when Nikloc is allowlisted.
+   */
+  setLockedState(options: SetLockedStateOptions): Promise<SetLockedStateResult>;
   getSecurityPosture(): Promise<SecurityPosture>;
   /** Device-policy: lock the device after N seconds of screen-off. */
   enforceQuickLock(options?: { timeoutSeconds?: number }): Promise<{

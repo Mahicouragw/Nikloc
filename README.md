@@ -25,7 +25,7 @@ lock layers behind one clean dashboard:
 | 🎭 **Decoy Mode** | A second PIN/pattern opens a fake home screen with dummy apps. | `classifyPin()` → decoy branch |
 | 🆘 **Emergency & Alarm** | Panic trigger → max-volume alarm + live-location alert to trusted contacts. | `DuressService`, `EmergencyService`, native SMS |
 | 📞 **Fake Call** | A realistic incoming-call screen to exit risky situations — by button, from the lock screen, or by saying "fake call". | `FakeCallService` + native ring/overlay |
-| 🔑 **Recovery** | Security question resets a forgotten PIN/pattern. | `RecoveryService` |
+| 🔑 **Recovery** | Forgot PIN/pattern: say **“forgot pin”** (or tap *Forgot credentials?*) → confirm with the security question, the current pattern, or fingerprint/face → set a new PIN/pattern. | `RecoveryService` + `LockScreen` |
 | ⬆️ **Self-cleaning updates** | Checks a `version.json` over HTTPS, downloads the new APK into the app's private cache, opens the system installer, and deletes every trace afterwards. | `Updater` + native `NiklocUpdater` (FileProvider → package installer) |
 
 First-time users **must register their voice** before Voice Lock can be used.
@@ -161,8 +161,22 @@ There is exactly **one** lock state, and one place that changes it
 | Voice passphrase | ✅ | ✅ | Requires an enrolled profile + liveness challenge |
 | Device credential | ✅ | ✅ | PIN/pattern/password via the OS prompt |
 
+The lock screen appears **when a protected app is opened** (or on "Lock App") —
+not on every launch. Any configured method unlocks it, and the protected app
+then opens automatically. Only the methods you actually configured are shown:
+no PIN → no PIN tab, no pattern → no pattern tab, no voice profile → no mic key,
+no usable biometrics → no biometric button.
+
 The session **relocks** after `sessionLockSeconds` (default 120) of inactivity,
-on "Lock App", on a wrong-credential lockout, and when the app is reopened.
+on "Lock App", and on a wrong-credential lockout.
+
+While the lock screen is up, **the Back button / back gesture (including
+TalkBack's back) is blocked natively** by `MainActivity` (`OnBackPressedCallback`),
+the system bars are hidden, and — with the **Hard lock** setting (default on) —
+the app also enters screen-pinning/lock-task mode so the **notification shade
+and Home/Recents are blocked**. Android confirms screen pinning once unless
+Nikloc is provisioned as Device Owner; the pinning gesture (hold Back +
+Overview) is the only way out without unlocking. See *Platform limits* below.
 
 Decoy PIN/pattern → `LockGate.grant('decoy')`: the dashboard is wiped and hidden,
 a fake home screen is shown, and **no** protected app can be opened.
@@ -258,6 +272,7 @@ Nikloc does the closest thing that actually works and says so in the UI:
 |-----------|---------|--------------------------|
 | **Power button pressed 3–5×** as a secret trigger | Android exposes **no API** to observe power-button presses. An AccessibilityService cannot see the power menu either, and apps cannot block it. | **Shake/snatch gesture** (accelerometer) triggers the same panic flow: 3 sharp hits → alarm + alert. Also a hold-to-send Emergency button. |
 | **Block power-off / airplane mode from the lock screen** | Requires an OEM/enterprise MDM policy. `DevicePolicyManager` cannot disable the power menu or quick settings tiles for a normal app. | `enforceQuickLock()` sets the maximum screen-off timeout (needs Device Admin) so the device re-locks in 15s, and Settings shows the honest posture (device secure? admin active?). |
+| **Block the notification shade + Back while locked** | Back can be blocked outright (`OnBackPressedCallback`). The shade can only be blocked *system-enforced* in lock-task mode, which needs Device Owner / an allowlisting DPC. A normal app can only hide the bars (best effort) or enter screen pinning, which Android gates behind a user confirmation and which the user can leave with the pin gesture. | Native `setLockedState()` blocks Back/back-gesture and hides the system bars; **Hard lock** (default on) also enters lock-task/screen pinning so the shade is unreachable — and the app exits it automatically before launching a protected app. Settings reports the real state. |
 | **Alarm at max volume over silent/vibrate** | Works, with one caveat: if the phone is in Do Not Disturb **and** DND access is denied, Android blocks volume/mute changes. | Alarm plays on `STREAM_ALARM` (audible over muted media), raises + unmutes that stream when permitted, restores the old volume on stop, and surfaces a warning when policy blocks it. |
 | **Emergency SMS that survives app-closure from the lock screen** | `SpeechRecognizer`/sensors are throttled in the background; a WebView app is suspended. | The alert fires while the app is running (which is when the panic gesture was detected), and the HTTPS channel repeats location updates for 15 minutes. A `BroadcastReceiver` performs the SMS send itself. |
 

@@ -85,17 +85,29 @@
     <div class="modal__backdrop" data-close></div>
     <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
       <h2 id="forgot-title">Recover access</h2>
-      <p class="modal__hint" id="forgot-question">Loading…</p>
 
-      <label class="field">
-        <span>Your answer</span>
-        <input type="text" id="forgot-answer" autocomplete="off" placeholder="Answer" />
-      </label>
+      <!-- Step 1: prove it is you. Any configured gate works. -->
+      <div id="forgot-gates">
+        <div id="forgot-question-wrap">
+          <p class="modal__hint" id="forgot-question">Loading…</p>
+          <label class="field">
+            <span>Your answer</span>
+            <input type="text" id="forgot-answer" autocomplete="off" placeholder="Answer" />
+          </label>
+          <button class="btn btn--primary" id="forgot-verify">Verify answer</button>
+        </div>
+
+        <p class="modal__hint" id="forgot-or" hidden>Or confirm it is you another way:</p>
+        <div class="modal__actions" id="forgot-alt-gates" style="justify-content: flex-start; flex-wrap: wrap;">
+          <button class="btn btn--ghost btn--small" id="forgot-use-biometric" hidden>👆 Use fingerprint / face</button>
+          <button class="btn btn--ghost btn--small" id="forgot-use-pattern" hidden>〰️ Draw current pattern</button>
+        </div>
+      </div>
+
       <p class="lockscreen__error" id="forgot-error" role="alert"></p>
 
       <div class="modal__actions">
         <button class="btn" data-close>Cancel</button>
-        <button class="btn btn--primary" id="forgot-verify">Verify answer</button>
       </div>
 
       <!-- Step 2: choose a new credential (revealed after verification) -->
@@ -422,6 +434,11 @@ nikloc unlock</textarea>
         <span>Screen lock on app close</span>
         <input type="checkbox" id="set-screen-on-close" />
       </label>
+      <label class="field field--row">
+        <span>Hard lock while locked (block notification shade / recent apps)</span>
+        <input type="checkbox" id="set-hard-lock" checked />
+      </label>
+      <p class="hint" id="set-hard-lock-note">On Android, Hard lock uses screen pinning so the notification shade and Home/Recents are blocked while Nikloc's lock screen is up. Android may ask you to confirm once (unless Nikloc is Device Owner); hold Back + Overview to leave pinning.</p>
       <hr class="sep" />
       <h3 class="modal__subtitle">Safety</h3>
 

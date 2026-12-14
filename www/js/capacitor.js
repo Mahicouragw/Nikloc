@@ -39,6 +39,9 @@ export async function callPlugin(name, method, args = {}) {
     const result = await plugin[method](args);
     return { ok: true, result };
   } catch (e) {
-    return { ok: false, error: (e && e.message) || String(e) };
+    // Capacitor rejects with an Exception carrying `.code` (from call.reject's
+    // error code) plus `.message`. Keep both so callers can branch on the code
+    // (e.g. biometric user-cancel).
+    return { ok: false, error: (e && e.message) || String(e), code: e && e.code };
   }
 }

@@ -19,6 +19,8 @@ import { LockGate } from './services/lockgate.js';
 import { CredentialService, isValidPattern, intermediates } from './services/credential.js';
 import { RecoveryService } from './services/recovery.js';
 import { BiometricService } from './services/biometric.js';
+import { getPlugin, callPlugin, isNativePlatform } from './capacitor.js';
+import { Storage } from './storage.js';
 
 const pattern = {
   seq: [],
@@ -35,7 +37,8 @@ const ui = {
   mode: 'pin',
   busy: false,
   onUnlocked: null,
-  onDecoy: null
+  onDecoy: null,
+  pendingPattern: null
 };
 
 // ===========================================================================
@@ -218,6 +221,17 @@ async function finishPattern() {
     return;
   }
 
+  // ---- Verification mode: draw the current pattern once, hand it back ----
+  if (verifyMode) {
+    const cb = verifyMode.onCaptured;
+    verifyMode = null;
+    pattern.seq = [];
+    drawPattern();
+    LockScreen.hide();
+    if (cb) cb(seq);
+    return;
+  }
+
   // ---- Enrolment mode: capture twice, then hand back the sequence ----
   if (enrol) {
     const check = isValidPattern(seq);
@@ -253,7 +267,7 @@ async function finishPattern() {
     enrol = null;
     pattern.seq = [];
     drawPattern();
-    this.hide();
+    LockScreen.hide();
     if (cb) cb(seq);
     return;
   }
@@ -344,6 +358,30 @@ function handleUnlockResult(kind) {
 // When the lock screen is used to CAPTURE a new pattern (from Settings) it runs
 // in enrolment mode instead of unlock mode: the drawing is stored, not checked.
 let enrol = null;
+// Verification mode: draw the CURRENT pattern once (used by recovery when the
+// PIN is forgotten but the pattern is still remembered).
+let verifyMode = null;
+
+// Ask the native host to harden the UI while the lock screen is up (block the
+// Back button / back gesture, hide system bars, enter lock-task when
+// allowlisted). No-op in a desktop browser.
+function syncNativeLock(locked) {
+  try {
+    if (!isNativePlatform()) return;
+    const plugin = getPlugin('Nikloc');
+    if (plugin && typeof plugin.setLockedState === 'function') {
+      // hardLock (default ON): also enter lock-task / screen-pinning so the
+      // notification shade is unreachable. Android asks for confirmation the
+      // first time unless Nikloc is Device Owner; the user can turn this off
+      // in Settings.
+      const settings = Storage.getSettings ? Storage.getSettings() : {};
+      const hardLock = locked && settings.hardLock !== false;
+      callPlugin('Nikloc', 'setLockedState', { locked, hardLock }).catch(() => {});
+    }
+  } catch (e) {
+    console.warn('[lockscreen] native lock sync failed', e);
+  }
+}
 
 export const LockScreen = {
   /**
@@ -353,12 +391,24 @@ export const LockScreen = {
   beginPatternCapture(onCaptured) {
     enrol = { step: 1, first: null, onCaptured };
     this.show('Draw your new pattern');
-    this.setMode('pattern');
+    this.setMode('pattern', true);
     setLockError('');
   },
 
   cancelCapture() {
     enrol = null;
+    verifyMode = null;
+  },
+
+  /**
+   * Show the lock screen purely to draw the CURRENT pattern (recovery gate).
+   * @param {(seq:number[])=>void} onCaptured
+   */
+  beginPatternVerify(onCaptured) {
+    verifyMode = { onCaptured };
+    this.show('Draw your current pattern to confirm it is you');
+    this.setMode('pattern', true);
+    setLockError('');
   },
 
   /**
@@ -412,6 +462,14 @@ export const LockScreen = {
     const forgot = $('#lock-forgot');
     if (forgot) forgot.addEventListener('click', () => this.openRecovery());
 
+    // Recovery gate buttons + new-pattern capture
+    const recBio = $('#forgot-use-biometric');
+    if (recBio) recBio.addEventListener('click', () => this._recoverWithBiometric());
+    const recPat = $('#forgot-use-pattern');
+    if (recPat) recPat.addEventListener('click', () => this._recoverWithPattern());
+    const recSetPattern = $('#forgot-set-pattern');
+    if (recSetPattern) recSetPattern.addEventListener('click', () => this._captureNewPattern());
+
     // Safety actions available while locked (no data is revealed by either).
     const fake = $('#lock-fakecall');
     if (fake) fake.addEventListener('click', () => this.onFakeCall && this.onFakeCall());
@@ -422,8 +480,17 @@ export const LockScreen = {
     this.refresh();
   },
 
-  setMode(mode) {
-    ui.mode = mode === 'pattern' ? 'pattern' : 'pin';
+  setMode(mode, force = false) {
+    const avail = LockGate.availableMethods();
+    let wanted = mode === 'pattern' ? 'pattern' : 'pin';
+    // Never select a method the user has not configured — unless the screen is
+    // being used to capture/verify a pattern (recovery / enrolment), where the
+    // pattern panel must open even when no pattern is stored yet.
+    if (!force) {
+      if (wanted === 'pattern' && !avail.pattern) wanted = 'pin';
+      if (wanted === 'pin' && !avail.pin) wanted = 'pattern';
+    }
+    ui.mode = wanted;
     const isPin = ui.mode === 'pin';
 
     $('#lock-panel-pin').hidden = !isPin;
@@ -460,21 +527,75 @@ export const LockScreen = {
     const creds = CredentialService.getCredentials();
     this.setMode(creds.patternHash && !creds.pinHash ? 'pattern' : 'pin');
 
-    // Hide methods that are not available so the UI does not promise them.
-    const methods = LockGate.availableMethods();
-    $('#lock-voice').hidden = !methods.voice;
-    $('#lock-tab-pattern').hidden = !methods.pattern;
-    $('#lock-tab-pin').hidden = !methods.pin;
-    $('#lock-forgot').hidden = !RecoveryService.hasRecovery();
+    // Hide every method the user has not configured so the lock screen only
+    // offers what can actually unlock it.
+    this.refresh();
 
     screen.hidden = false;
+    // Harden the native UI: block Back/back-gesture + hide system bars.
+    syncNativeLock(true);
     // The canvas has no layout until it is visible, so size it after showing.
     if (ui.mode === 'pattern') layoutPattern();
+  },
+
+  /**
+   * Show only the unlock controls that are configured:
+   *   PIN tab     -> a PIN is set
+   *   Pattern tab -> a pattern is set
+   *   Biometrics  -> device biometry or device credential is usable
+   *   Voice       -> a voice profile is enrolled (and speech is available)
+   *   Forgot      -> a recovery question exists
+   * The PIN pad (and the voice key on it) is hidden when there is no PIN and
+   * no pattern at all.
+   */
+  applyMethodVisibility() {
+    const methods = LockGate.availableMethods();
+    const showPin = methods.pin;
+    const showPattern = methods.pattern;
+
+    const tabPin = $('#lock-tab-pin');
+    const tabPattern = $('#lock-tab-pattern');
+    if (tabPin) tabPin.hidden = !showPin;
+    if (tabPattern) tabPattern.hidden = !showPattern;
+
+    // The segmented tab bar is pointless with a single configured method.
+    const seg = tabPin ? tabPin.closest('.seg') : null;
+    if (seg) seg.hidden = !(showPin && showPattern);
+
+    if (!showPin && !showPattern) {
+      // Credential-less setup (voice / biometric only): hide both panels.
+      const panelPin = $('#lock-panel-pin');
+      const panelPattern = $('#lock-panel-pattern');
+      if (panelPin) panelPin.hidden = true;
+      if (panelPattern) panelPattern.hidden = true;
+    }
+
+    const voiceBtn = $('#lock-voice');
+    if (voiceBtn) voiceBtn.hidden = !methods.voice;
+
+    const bioBtn = $('#lock-biometric');
+    if (bioBtn) bioBtn.hidden = !methods.biometric;
+
+    // Hide the voice key on the PIN pad when there is no voice profile.
+    const voiceKey = document.querySelector('#pinpad .pinpad__key[data-key="voice"]');
+    if (voiceKey) voiceKey.hidden = !methods.voice;
+
+    // Forgot link shows whenever at least one recovery gate is usable: the
+    // security question, the current pattern, or device biometrics.
+    const gates = RecoveryService.availableGates();
+    const forgot = $('#lock-forgot');
+    if (forgot) forgot.hidden = !(gates.question || gates.pattern || gates.biometric);
+
+    // Hide the whole alt row when neither alternate method is available.
+    const alts = voiceBtn ? voiceBtn.closest('.lockscreen__alts') : null;
+    if (alts) alts.hidden = !(methods.voice || methods.biometric);
   },
 
   hide() {
     const screen = $('#lockscreen');
     if (screen) screen.hidden = true;
+    // Release the native hardening (Back button, system bars, lock task).
+    syncNativeLock(false);
   },
 
   isVisible() {
@@ -483,11 +604,17 @@ export const LockScreen = {
   },
 
   // ---- Recovery --------------------------------------------------------
+  /**
+   * Open the "Forgot credentials?" flow. Identity can be proven with the
+   * security question, the current pattern, or a device biometric — whichever
+   * the user has configured. Works from the lock screen and from the voice
+   * command "forgot pin".
+   */
   openRecovery() {
-    const question = RecoveryService.getQuestion();
+    const gates = RecoveryService.availableGates();
 
-    if (!question) {
-      toast('No security question was set up.', 'error');
+    if (!gates.question && !gates.pattern && !gates.biometric) {
+      toast('No recovery method is set up. Ask an admin to reset the app.', 'error');
       return;
     }
     if (RecoveryService.isLockedOut()) {
@@ -496,13 +623,46 @@ export const LockScreen = {
       return;
     }
 
-    $('#forgot-question').textContent = question;
-    $('#forgot-answer').value = '';
+    const qWrap = $('#forgot-question-wrap');
+    const qText = $('#forgot-question');
+    if (qWrap) qWrap.hidden = !gates.question;
+    if (qText && gates.question) qText.textContent = RecoveryService.getQuestion();
+
+    const bioBtn = $('#forgot-use-biometric');
+    if (bioBtn) bioBtn.hidden = !gates.biometric;
+    const patBtn = $('#forgot-use-pattern');
+    if (patBtn) patBtn.hidden = !gates.pattern;
+
+    // Show the "or" hint only when there is more than one way to prove it.
+    const altCount = [gates.pattern, gates.biometric].filter(Boolean).length;
+    const orHint = $('#forgot-or');
+    if (orHint) orHint.hidden = !gates.question || altCount === 0;
+
+    const answer = $('#forgot-answer');
+    if (answer) answer.value = '';
     $('#forgot-error').textContent = '';
+    const gatesBox = $('#forgot-gates');
+    if (gatesBox) gatesBox.hidden = false;
     $('#forgot-reset').hidden = true;
     $('#forgot-new-pin').value = '';
-    $('#modal-forgot').hidden = false;
-    setTimeout(() => $('#forgot-answer').focus(), 50);
+    ui.pendingPattern = null;
+
+    // Drive the native hardening as well while the recovery modal is up: the
+    // lock screen stays visible underneath and Back must remain blocked.
+    const modal = $('#modal-forgot');
+    if (modal) modal.hidden = false;
+    syncNativeLock(true);
+    if (gates.question && answer) setTimeout(() => answer.focus(), 50);
+  },
+
+  /** Reveal step 2 (choose a new credential) after a successful gate. */
+  _showResetStep() {
+    $('#forgot-error').textContent = '';
+    const gatesBox = $('#forgot-gates');
+    if (gatesBox) gatesBox.hidden = true;
+    $('#forgot-reset').hidden = false;
+    const qText = $('#forgot-question');
+    if (qText) qText.textContent = 'Identity confirmed. Choose a new credential.';
   },
 
   async verifyRecovery() {
@@ -518,41 +678,126 @@ export const LockScreen = {
       return;
     }
 
-    $('#forgot-error').textContent = '';
-    $('#forgot-reset').hidden = false;
-    $('#forgot-question').textContent = 'Answer verified. Choose a new credential.';
+    this._showResetStep();
+  },
+
+  /** Recovery gate: device biometric / device credential. */
+  async _recoverWithBiometric() {
+    const btn = $('#forgot-use-biometric');
+    if (btn) btn.disabled = true;
+    const res = await RecoveryService.verifyBiometric('Confirm it is you to reset your PIN');
+    if (btn) btn.disabled = false;
+
+    if (!res.ok) {
+      if (res.code !== 'USER_CANCEL') {
+        $('#forgot-error').textContent = res.error || 'Biometric confirmation failed.';
+      }
+      return;
+    }
+    this._showResetStep();
+  },
+
+  /** Recovery gate: draw the CURRENT pattern. */
+  _recoverWithPattern() {
+    const err = $('#forgot-error');
+    if (err) err.textContent = '';
+    // Hide the modal while the pattern canvas is drawn on the lock screen.
+    const modal = $('#modal-forgot');
+    if (modal) modal.hidden = true;
+
+    this.beginPatternVerify(async (seq) => {
+      const res = await RecoveryService.verifyPattern(seq);
+      // Re-show the lock screen; the modal sits above it.
+      this.show('Draw your current pattern to confirm it is you');
+      if (!res.ok) {
+        toast(res.error || 'That pattern does not match.', 'error');
+        // Return to the recovery modal so the user can retry or pick another gate.
+        const again = $('#modal-forgot');
+        if (again) again.hidden = false;
+        const e = $('#forgot-error');
+        if (e) e.textContent = res.error || 'That pattern does not match.';
+        return;
+      }
+      const again = $('#modal-forgot');
+      if (again) again.hidden = false;
+      this._showResetStep();
+    });
   },
 
   async saveRecoveredCredential() {
     const pin = $('#forgot-new-pin').value.trim();
+    const pendingPattern = ui.pendingPattern || null;
 
     if (pin && !/^\d{6}$/.test(pin)) {
       $('#forgot-error').textContent = 'The new PIN must be exactly 6 digits.';
       return;
     }
-    if (!pin) {
+    if (!pin && !pendingPattern) {
       $('#forgot-error').textContent = 'Enter a new PIN, or draw a new pattern.';
       return;
     }
 
-    const res = await RecoveryService.resetCredential({ pin });
+    const payload = {};
+    if (pin) payload.pin = pin;
+    if (pendingPattern) payload.pattern = pendingPattern;
+
+    const res = await RecoveryService.resetCredential(payload);
     if (!res.ok) {
-      $('#forgot-error').textContent = res.error || 'Could not save the new PIN.';
+      $('#forgot-error').textContent = res.error || 'Could not save the new credential.';
       return;
     }
 
+    ui.pendingPattern = null;
     RecoveryService.finishVerification();
     $('#modal-forgot').hidden = true;
-    toast('PIN updated. Unlock with your new PIN.', 'success');
+    // Apply the new credential's visibility on the lock screen.
+    this.applyMethodVisibility();
+    toast(pendingPattern && !pin ? 'Pattern updated. Unlock with your new pattern.' : 'PIN updated. Unlock with your new PIN.', 'success');
     this.refresh();
+  },
+
+  /**
+   * Step 2 alternative: draw a NEW pattern (stored only when "Save" is tapped).
+   * Runs as a capture on the lock screen canvas, then returns to the modal.
+   */
+  _captureNewPattern() {
+    const err = $('#forgot-error');
+    if (err) err.textContent = '';
+    const modal = $('#modal-forgot');
+    if (modal) modal.hidden = true;
+
+    this.beginPatternCapture(async (seq) => {
+      ui.pendingPattern = seq;
+      // Show the lock screen again (it is the backdrop for the modal).
+      this.show('New pattern ready — tap Save');
+      const again = $('#modal-forgot');
+      if (again) again.hidden = false;
+      const hint = $('#forgot-error');
+      if (hint) {
+        hint.textContent = 'New pattern captured. Tap “Save new credential” to apply it.';
+      }
+    });
   },
 
   refresh() {
     const methods = LockGate.availableMethods();
-    const sub = $('#lock-sub');
-    if (sub && !methods.pin && !methods.pattern && methods.voice) {
-      sub.textContent = 'Use voice or biometrics to unlock';
+    // If the currently selected panel is not configured any more, move to the
+    // one that is (e.g. a pattern was added/removed after recovery).
+    if ((ui.mode === 'pin' && !methods.pin && methods.pattern) ||
+        (ui.mode === 'pattern' && !methods.pattern && methods.pin)) {
+      this.setMode(methods.pattern ? 'pattern' : 'pin');
     }
+    const sub = $('#lock-sub');
+    if (sub && !methods.pin && !methods.pattern) {
+      sub.textContent = methods.voice
+        ? 'Use voice or biometrics to unlock'
+        : 'Use biometrics to unlock';
+    } else if (sub && methods.pin && !methods.pattern) {
+      sub.textContent = 'Enter your 6-digit PIN';
+    } else if (sub && !methods.pin && methods.pattern) {
+      sub.textContent = 'Draw your pattern';
+    }
+    this.applyMethodVisibility();
   },
 
   // Exposed for the decoy surface and tests

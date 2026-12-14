@@ -19,6 +19,7 @@
 import { CONFIG } from '../config.js';
 import { Storage } from '../storage.js';
 import { CredentialService } from './credential.js';
+import { Capabilities } from './capability.js';
 
 const state = {
   unlocked: false,
@@ -60,11 +61,16 @@ export const LockGate = {
   },
 
   availableMethods() {
+    const bio = Capabilities.biometric || {};
+    const hasBiometric = !!(bio.available && (bio.fingerprint || bio.face));
+    const hasCredential = !!bio.deviceCredential;
     return {
       pin: CredentialService.hasPin(),
       pattern: CredentialService.hasPattern(),
       voice: Storage.getVoiceProfiles().length > 0,
-      biometric: true // offered when the device supports it; the service reports failure otherwise
+      // Only offer the biometric button when the device can actually do a
+      // biometric or device-credential prompt.
+      biometric: hasBiometric || hasCredential
     };
   },
 

@@ -30,6 +30,8 @@ function resolveProvider() {
 
 // Map our intent to a provider-specific option bag.
 function toOptions({ reason = 'Authenticate to continue', mode = 'any' } = {}) {
+  // 'biometric' means biometric ONLY — never fall back to the device PIN, or a
+  // fingerprint/face requirement would silently degrade to a weaker check.
   const allowDeviceCredential = mode === 'deviceCredential' || mode === 'any';
   const useBiometric = mode === 'biometric' || mode === 'any';
   return {
@@ -56,11 +58,16 @@ async function authenticate({ reason, mode } = {}) {
   const res = await callPlugin(provider.name, provider.method, toOptions({ reason, mode }));
   if (!res.ok) {
     const err = res.error || '';
-    const code = /cancel/i.test(err)
+    // BiometricPrompt error codes: 10 = canceled by user (API 28+),
+    // 13 = negative/cancel button. Our plugin also rejects with the code.
+    const rawCode = res.code == null ? '' : String(res.code);
+    const code = rawCode === '10' || rawCode === '13' || /cancel|negative/i.test(err)
       ? 'USER_CANCEL'
-      : /no biometric|not available|none enrolled|no_hardware|unsupported/i.test(err)
-        ? 'NOT_ENROLLED'
-        : 'ERROR';
+      : rawCode === 'IN_PROGRESS' || rawCode === 'NOT_READY'
+        ? 'BUSY'
+        : /no biometric|not available|none enrolled|no_hardware|unsupported|no usable/i.test(err)
+          ? 'NOT_ENROLLED'
+          : 'ERROR';
     return { ok: false, code, error: err };
   }
   return { ok: true, verified: true };
