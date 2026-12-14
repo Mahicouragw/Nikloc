@@ -238,8 +238,13 @@ jobs:
           {
             echo "### Build failed"
             echo ""
+            echo "#### Task / compiler errors"
             echo '```'
-            tail -50 /tmp/gradle.log
+            grep -hE "^> Task .*FAILED|^e: |error: |What went wrong|Execution failed|Caused by:|Unresolved reference" /tmp/gradle.log | head -25 || echo "(none)"
+            echo '```'
+            echo "#### Last 25 lines"
+            echo '```'
+            tail -25 /tmp/gradle.log
             echo '```'
           } > /tmp/body.md
           gh api -X POST "repos/$REPO/commits/$SHA/comments" -F body=@/tmp/body.md > /dev/null \

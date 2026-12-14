@@ -29,12 +29,29 @@ if [ -n "$MATCHES" ]; then
   done
 fi
 
-# 2. Step summary with the tail, so the failure is readable in the UI.
+# 2. The decisive lines: "> Task ... FAILED", "e: file:line: message", "error: "
+echo "----- failing task / compiler errors -----"
+DECISIVE=$(grep -hE "^> Task .*FAILED|^e: |error: |What went wrong|Execution failed|Caused by:|Unresolved reference|^[a-zA-Z0-9_/.]+\\.java:[0-9]+: error" "$LOG" | head -30 || true)
+if [ -n "$DECISIVE" ]; then
+  printf '%s\n' "$DECISIVE"
+  printf '%s\n' "$DECISIVE" | while IFS= read -r line; do
+    echo "::error::$(printf '%s' "$line" | tail -c 800)"
+  done
+else
+  echo "(no decisive lines found)"
+fi
+
+# 3. Step summary, so the failure is readable in the UI without the raw log.
 {
   echo "### Gradle failed (exit $STATUS)"
   echo ""
+  echo "#### Decisive lines"
   echo '```'
-  tail -60 "$LOG"
+  [ -n "$DECISIVE" ] && printf '%s\n' "$DECISIVE" || echo "(none)"
+  echo '```'
+  echo "#### Tail"
+  echo '```'
+  tail -40 "$LOG"
   echo '```'
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
