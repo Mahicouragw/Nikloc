@@ -1,0 +1,24 @@
+name: Network diagnose (temporary)
+on: [workflow_dispatch, push]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe Maven repositories
+        run: |
+          for U in \
+            https://repo.maven.apache.org/maven2/com/google/guava/guava/33.3.1-jre/guava-33.3.1-jre.pom \
+            https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.0/gradle-8.13.0.pom \
+            https://services.gradle.org/distributions/gradle-8.14.3-all.zip \
+            https://plugins.gradle.org/m2/ ; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$U" || echo "CURLFAIL")
+            echo "$CODE  $U"
+          done
+      - name: Probe DNS + proxy env
+        run: |
+          getent hosts repo.maven.apache.org || echo "DNS FAIL maven"
+          getent hosts dl.google.com || echo "DNS FAIL google"
+          env | grep -iE "proxy|mirror" || echo "no proxy env"
+          cat /etc/environment 2>/dev/null | head
+          echo "--- gradle init scripts ---"
+          ls -la ~/.gradle 2>/dev/null || echo "no ~/.gradle"
