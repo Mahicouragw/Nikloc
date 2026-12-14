@@ -7,10 +7,14 @@
             android:name=".NiklocDeviceAdminReceiver"
             android:label="Nikloc Device Admin"
             android:description="@string/nikloc_admin_description"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
             <meta-data
                 android:name="android.app.device_admin"
                 android:resource="@xml/device_admin" />
+            <!-- The system delivers DEVICE_ADMIN_ENABLED, so the receiver must be
+                 exported. It is still protected by BIND_DEVICE_ADMIN, which only
+                 the system can hold. Android 12+ requires the flag explicitly. -->
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
