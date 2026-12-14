@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown on the Android Device Admin consent screen. Be accurate: it is a
+         trust decision for the user. -->
+    <string name="nikloc_admin_description">Nikloc uses Device Admin only to lock the screen on demand and to re-lock the device quickly after the screen turns off. It never reads your content or changes your passwords.</string>
+</resources>

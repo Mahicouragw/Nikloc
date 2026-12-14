@@ -1,0 +1,28 @@
+{
+  "_comment": [
+    "Sample update manifest for Nikloc's in-app updater.",
+    "Publish this file over HTTPS (GitHub raw, GitHub Pages, S3, your server)",
+    "and point NIKLOC_UPDATE_MANIFEST_URL at it.",
+    "",
+    "version_code MUST match the new APK's android/app/build.gradle versionCode",
+    "and MUST be greater than the installed one; lower codes are refused as a",
+    "downgrade, equal codes as 'up to date'.",
+    "apk_url MUST be https and point directly at the .apk (GitHub Releases work).",
+    "Remove the _comment field in production - unknown fields are ignored.",
+    "sha256 is optional; see docs/SETUP.md for how to verify it by hand."
+  ],
+  "version_name": "1.1.0",
+  "version_code": 2,
+  "apk_url": "https://github.com/your-username/Nikloc/releases/download/v1.1.0/Nikloc-1.1.0.apk",
+  "title": "Faster unlock & smoother alarm",
+  "changelog": [
+    "Voice unlock is ~30% faster",
+    "Alarm volume is restored correctly after stopping",
+    "Fixed the decoy screen clock",
+    "Updated trusted-contact delivery"
+  ],
+  "force_update": false,
+  "min_supported_code": 1,
+  "size_bytes": 12582912,
+  "sha256": ""
+}

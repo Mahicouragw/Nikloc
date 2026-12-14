@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Device Admin receiver enabling screen lock (lockNow). -->
+        <receiver
+            android:name=".NiklocDeviceAdminReceiver"
+            android:label="Nikloc Device Admin"
+            android:description="@string/nikloc_admin_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <!-- The system delivers DEVICE_ADMIN_ENABLED, so the receiver must be
+                 exported. It is still protected by BIND_DEVICE_ADMIN, which only
+                 the system can hold. Android 12+ requires the flag explicitly. -->
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+    <!--
+      Emergency SMS: the receiver lives in the plugin, so the permission it needs
+      is declared here too. Manifest entries are merged into the app, and the
+      permission is only ever requested at runtime when the user arms emergency
+      messaging (see NiklocPlugin.sendEmergencySms).
+    -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- Silent alarm vibration pattern. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!--
+      NOTE: To discover/launch arbitrary installed packages Android 11+ requires
+      either QUERY_ALL_PACKAGES or explicit <queries> entries. Because Nikloc
+      launches apps by an explicitly configured packageName (not by scanning all
+      apps), we do NOT request QUERY_ALL_PACKAGES (avoids Play Store policy
+      issues). Launching a known package via an explicit Intent works without it.
+    -->
+</manifest>

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="singleTask"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+        </activity>
+
+        <!--
+          Sends the emergency SMS. Not exported: nothing outside the app can
+          invoke it, and the destination numbers live in native storage.
+        -->
+        <receiver
+            android:name="com.nikloc.plugin.NiklocSmsReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nikloc.plugin.action.SEND_SOS" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"></meta-data>
+        </provider>
+    </application>
+
+    <!-- =====================================================================
+         Permissions
+         README > "Permissions" explains each one. The app itself only needs
+         INTERNET plus microphone access for voice commands / enrollment.
+         ===================================================================== -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Voice registration + voice unlock (speech recognition & recording). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!--
+      Emergency / distress alert: sends an SMS with a live-location link to the
+      trusted contacts the user saved. This is OPT-IN and requested at runtime
+      only when the user arms emergency messaging.
+      Play Store note: declare the SMS use case in your listing, or ship the
+      app as a sideloaded/enterprise build if you cannot justify it.
+    -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- Silent alarm must be heard over a muted stream + vibration pattern. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Location for the emergency live-location link (foreground use only). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!--
+      In-app APK updates.
+        REQUEST_INSTALL_PACKAGES is required to launch the package installer
+        from the app on Android 8.0+. The user must ALSO grant "Install unknown
+        apps" for Nikloc (see canRequestPackageInstalls()); the permission alone
+        is not enough.
+      Play Store note: apps distributed on Google Play may only use this for
+      self-updates when the update also complies with Play policy. For a
+      sideloaded/enterprise build this is the normal path.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Feature flags so Play Store shows correct device compatibility. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!--
+      Query the soft keyboard / speech recognition services we call into.
+      (Android 11+ package visibility.) SpeechRecognizer needs its service
+      resolvable; the entry below keeps voice commands working on Android 11+.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- Lets the App Lock manager resolve launch intents for protected apps. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+</manifest>

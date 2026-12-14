@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Paths the app is allowed to hand out through its FileProvider
+  (authority: ${applicationId}.fileprovider).
+
+  The updater deliberately exposes the NARROWEST possible path:
+      <cache-path name="updates" path="updates/" />
+  which maps to  <app cacheDir>/updates/  — the only directory the downloaded
+  update.apk ever lives in. Do not widen this to "." : every path listed here
+  becomes readable by whatever app receives the content:// URI.
+-->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- In-app update payload: cacheDir/updates/update.apk -->
+    <cache-path name="updates" path="updates/" />
+
+    <!-- Used by Capacitor for sharing/camera output from the app cache. -->
+    <cache-path name="my_cache_images" path="." />
+
+</paths>
