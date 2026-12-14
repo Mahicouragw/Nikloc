@@ -71,6 +71,11 @@ Open `android/app/src/main/AndroidManifest.xml` and ensure these are present:
 <uses-feature android:name="android.hardware.microphone" android:required="false" />
 <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
 
+<!-- In-app updates: launching the package installer (Android 8.0+).
+     Declaring it is NOT enough - the user must also enable
+     "Install unknown apps" for com.nikloc.app (see section 9). -->
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
 <!-- Android 11+ package visibility -->
 <queries>
     <!-- Native speech recognition service (voice commands on Android) -->
@@ -97,6 +102,11 @@ it transitively and merges it into the final manifest.
 | `SEND_SMS` | Only when the user arms Emergency mode | `Nikloc.sendEmergencySms` → `NiklocSmsReceiver` |
 | `ACCESS_FINE_LOCATION` | Emergency live-location link | `EmergencyService.sendAlert()` |
 | `VIBRATE` | Alarm / fake-call vibration | native alarm player |
+| `REQUEST_INSTALL_PACKAGES` | Only when the user taps Install on an update | `Nikloc.installUpdate()` + the per-app "Install unknown apps" toggle (section 9) |
+
+The `FileProvider` used to hand the update APK to the installer is declared in
+`android/app/src/main/AndroidManifest.xml` with authority `${applicationId}.fileprovider`,
+and only exposes `cacheDir/updates/` (`res/xml/file_paths.xml`).
 
 The **Device Admin** receiver for Screen Lock lives in the plugin's
 `AndroidManifest.xml` (`NiklocDeviceAdminReceiver`) and needs no extra manifest
@@ -273,7 +283,164 @@ the previous volume on stop. DND policy can still block it; the plugin returns a
 
 ---
 
-## 9. Platform limits
+## 9. In-app APK updates (self-cleaning)
+
+Nikloc can update itself without a store: it reads a small `version.json`,
+downloads the new APK into its **private cache**, hands it to Android's package
+installer, and deletes every trace afterwards.
+
+### How the loop works
+
+```
+app start ──► NiklocUpdater.cleanup()          (native load(), always)
+              │
+user/auto ───► Updater.check()  ── HTTPS ──►  version.json
+              │                               compare version_code
+              │
+              ▼  newer version?
+           Updater.download() ──► cacheDir/updates/update.apk
+              │                     (.part → rename, always overwritten)
+              ▼
+           Updater.install()  ──► FileProvider content:// ──► installer
+              │
+              ▼
+           Android installs ──► next launch starts clean
+```
+
+### Where the files go, and why nothing piles up
+
+| Path | Contents | Cleaned by |
+|------|----------|-----------|
+| `<app cacheDir>/updates/update.apk` | the downloaded payload | `cleanup()` on every app start, after a failed/cancelled download, and from the "Clean Cache" button |
+| `<app cacheDir>/updates/update.apk.part` | in-flight download only | renamed on success, deleted on any error |
+
+Rules the code enforces:
+
+* **One file name, always overwritten.** The destination is hard-coded, so no
+  `update(1).apk` / `update(2).apk` duplicates can ever appear. The server's
+  `Content-Disposition` name is only logged, never used.
+* **Private cache, never external storage.** No `WRITE_EXTERNAL_STORAGE`, no
+  Downloads folder, no `file_paths.xml` entry outside `cache/updates/`. Android
+  may also reclaim the cache under storage pressure, which is exactly right for
+  a throw-away installer payload.
+* **Atomic-ish writes.** The download goes to `.part` and is renamed only when
+  complete, so an interrupted download cannot masquerade as a valid APK.
+* **Cleanup is idempotent.** Deleting files in `cache/updates` is safe at any
+  time, including twice in a row.
+* **HTTPS only.** Enforced in `updater.js` *and* `NiklocUpdater.java`; a
+  `http://` manifest URL or `apk_url` is rejected before any bytes are fetched.
+
+### 1. Build the new APK
+
+Bump **both** values in `android/app/build.gradle` — `version_code` is what the
+updater compares, `version_name` is what users see:
+
+```gradle
+defaultConfig {
+    versionCode 2        // must increase every release
+    versionName "1.1.0"
+}
+```
+
+Then build and sign it as described in §5.
+
+> **Keep the same signing key.** Android refuses to install an APK signed with a
+> different key over an existing app. Losing `nikloc-release.keystore` means
+> every user must uninstall (losing local data) before updating.
+
+### 2. Host the APK and the manifest
+
+Any HTTPS host works. GitHub Releases is the simplest:
+
+1. Create a release `v1.1.0` and upload `Nikloc-1.1.0.apk`.
+2. Copy the asset's direct download URL
+   (`https://github.com/<you>/Nikloc/releases/download/v1.1.0/Nikloc-1.1.0.apk`).
+3. Publish a `version.json` (copy [`docs/version.json`](version.json)) next to it
+   — raw.githubusercontent.com, GitHub Pages, Gist, S3, your own server.
+
+```json
+{
+  "version_name": "1.1.0",
+  "version_code": 2,
+  "apk_url": "https://github.com/<you>/Nikloc/releases/download/v1.1.0/Nikloc-1.1.0.apk",
+  "title": "Faster unlock",
+  "changelog": ["Voice unlock is faster", "Fixed alarm volume"],
+  "force_update": false,
+  "min_supported_code": 1
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `version_name` | ✔ | shown to the user |
+| `version_code` | ✔ | compared with the installed `versionCode` |
+| `apk_url` | ✔ | must be `https://` and point at the `.apk` |
+| `title` / `changelog` | – | shown in the update panel |
+| `force_update` | – | `true` = the panel is not dismissible |
+| `min_supported_code` | – | installed codes below this are forced to update |
+| `size_bytes` / `sha256` | – | display only / manual verification |
+
+### 3. Point the app at the manifest
+
+```bash
+# .env
+NIKLOC_UPDATE_MANIFEST_URL=https://raw.githubusercontent.com/<you>/Nikloc/main/docs/version.json
+NIKLOC_UPDATE_CHECK_MINUTES=360   # 0 = manual "Check for Updates" only
+NIKLOC_UPDATE_WIFI_ONLY=false
+```
+
+```bash
+npm run build        # injects .env into window.__NIKLOC_ENV__
+npx cap sync android
+```
+
+Leave `NIKLOC_UPDATE_MANIFEST_URL` empty and the **entire update card is
+hidden** — a build with no update source never shows a dead button and never
+makes a network request.
+
+### 4. Let the user grant "Install unknown apps"
+
+Downloading needs no permission; *installing* does, on Android 8.0+. The flow is
+handled for you:
+
+1. `installUpdate()` returns `{ ok: false, code: "INSTALL_PERMISSION_REQUIRED" }`.
+2. The panel shows **Allow installs**, which opens
+   `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` for `com.nikloc.app`.
+3. Returning to the app makes the button re-check and continue.
+
+`REQUEST_INSTALL_PACKAGES` is declared in `AndroidManifest.xml`; it is necessary
+but **not sufficient** — the per-app toggle above is the real gate.
+
+### 5. Verify a download by hand (optional)
+
+```bash
+sha256sum Nikloc-1.1.0.apk                 # compare with the value you publish
+curl -sI <apk_url> | grep -i content-length
+```
+
+### Testing the flow without publishing a release
+
+* **Browser:** open the app, tap "Check for Updates". The check, the comparison
+  and the changelog all work; download/install report `NOT_NATIVE` by design.
+* **Device:** install version 1, then release 2 and re-check. To force the
+  prompt while developing, publish a manifest whose `version_code` is higher
+  than your build's.
+* **Cache must be empty after a restart:** `adb shell run-as com.nikloc.app ls
+  cache/updates` → `No such file or directory`. That is the cleanup working.
+
+### Things that will make an install fail
+
+| Symptom | Cause |
+|---------|-------|
+| "App not installed" | APK signed with a different key |
+| "There was a problem parsing the package" | truncated download / not an APK |
+| Nothing happens on Install | `Install unknown apps` still off |
+| `downgrade-refused` in the panel | manifest `version_code` ≤ installed |
+| `HTTP 404` | release asset renamed or the release was deleted |
+
+---
+
+## 10. Platform limits
 
 See the table in the main [README](../README.md#️-platform-limits-read-before-promising-these-features-to-users).
 Short version: **apps cannot observe or block the power button**, and cannot
@@ -290,7 +457,7 @@ This is enterprise provisioning, not a consumer Play Store app.
 
 ---
 
-## 10. Architecture recap
+## 11. Architecture recap
 
 ```
 UI (www/index.html + app.js)
@@ -309,7 +476,9 @@ UI (www/index.html + app.js)
         ├─ RecoveryService    → forgot-credentials flow + lockout
         ├─ EmergencyService   → contacts, location, HTTPS + native SMS
         ├─ DuressService      → panic → alarm → alert → tracking
-        └─ FakeCallService    → fake incoming call lifecycle
+        ├─ FakeCallService    → fake incoming call lifecycle
+        └─ Updater            → version.json → HTTPS APK → private cache →
+                                FileProvider → package installer → cleanup
 ```
 
 ### Native plugin API (`@nikloc/plugin`)
@@ -334,6 +503,13 @@ UI (www/index.html + app.js)
 | `enforceQuickLock({timeoutSeconds})` | Device-policy maximum screen-off timeout |
 | `openAppSettings()` | Open system app-details (permissions) |
 | `showFakeCallOverlay()` | Bring the app over the lockscreen for a fake call |
+| `getAppVersionInfo()` | Installed `versionName` / `versionCode` read from the APK |
+| `getUpdateInfo()` | Version + install-permission + cache state |
+| `canInstallUpdates()` | `canRequestPackageInstalls()` (Android 8+) |
+| `openInstallPermissionSettings()` | System "Install unknown apps" screen |
+| `downloadUpdate({url})` | HTTPS APK → `cacheDir/updates/update.apk` (progress events) |
+| `installUpdate()` / `resumeInstall()` | FileProvider URI → package installer |
+| `cancelUpdate()` / `cleanupUpdateCache()` | Abort + delete cached payloads |
 
 ### Notes on speech on Android
 

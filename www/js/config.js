@@ -64,6 +64,24 @@ const DEFAULT_CONFIG = {
   fakeCallDefaultDelay: 5,
   fakeCallRingSeconds: 30,
 
+  // ---- In-app updates ------------------------------------------------------
+  // Version shown in the UI when the native version cannot be read (browser).
+  // Keep in sync with android/app/build.gradle versionName.
+  appVersion: '1.0',
+  // URL of the version manifest (version.json). Empty = update checks disabled,
+  // which is the safe default: nothing is fetched until you set this.
+  // The manifest must be served over HTTPS and looks like:
+  //   { "version_name":"1.1.0", "version_code":2,
+  //     "apk_url":"https://.../Nikloc-1.1.0.apk",
+  //     "title":"...", "changelog":["..."], "force_update":false }
+  updateManifestUrl: '',
+  // Minutes between automatic checks while the app is open (0 = only manual).
+  updateCheckMinutes: 360,
+  // Ask before downloading on mobile data (Android reports the network type).
+  updateWifiOnly: false,
+  // How long to wait for the manifest before giving up, in milliseconds.
+  updateFetchTimeoutMs: 8000,
+
   // ---- App Lock ------------------------------------------------------------
   // Default package names used when launching protected apps on Android.
   // (These are publicly known package ids; adjust per your installed apps.)

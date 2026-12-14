@@ -7,9 +7,11 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import androidx.core.content.FileProvider;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -550,6 +552,236 @@ public class NiklocPlugin extends Plugin {
     }
 
     // =====================================================================
+    // In-app APK update
+    // ---------------------------------------------------------------------
+    // The web layer owns the version manifest fetch (it has fetch + timeouts);
+    // these methods do everything that needs the Android side:
+    //   getAppVersionInfo  - installed versionName / versionCode
+    //   getUpdateInfo      - install-permission state + cache directory stats
+    //   canInstallUpdates  - canRequestPackageInstalls() (Android 8+)
+    //   openInstallPermissionSettings - system "Install unknown apps" screen
+    //   downloadUpdate     - https APK -> cacheDir/updates/update.apk
+    //   installUpdate      - FileProvider URI -> package installer
+    //   cancelUpdate       - abort a download
+    //   cleanupUpdateCache - delete leftover APKs (also runs on startup)
+    // =====================================================================
+
+    @PluginMethod
+    public void getAppVersionInfo(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Context ctx = getContext();
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            ret.put("versionName", info.versionName);
+            ret.put("versionCode", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode);
+            ret.put("packageName", ctx.getPackageName());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not read the installed version: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void canInstallUpdates(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("allowed", canInstallPackages());
+        ret.put("requiresPermission", requiresInstallPermission());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getUpdateInfo(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Context ctx = getContext();
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            ret.put("versionName", info.versionName);
+            ret.put("versionCode", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode);
+            ret.put("packageName", ctx.getPackageName());
+        } catch (Exception e) {
+            ret.put("versionName", null);
+            ret.put("versionCode", -1);
+        }
+        ret.put("canInstall", canInstallPackages());
+        ret.put("requiresInstallPermission", requiresInstallPermission());
+        ret.put("cachedBytes", updater().directorySize());
+        ret.put("cacheDir", updater().updatesDir().getAbsolutePath());
+        ret.put("cachedFileExists", updater().apkFile().exists());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openInstallPermissionSettings(PluginCall call) {
+        if (!requiresInstallPermission()) {
+            // Nothing to grant before Android 8.0.
+            JSObject ret = new JSObject();
+            ret.put("opened", false);
+            ret.put("alreadyAllowed", true);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not open the Install unknown apps settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void downloadUpdate(PluginCall call) {
+        final String url = call.getString("url");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("Missing required option: url", "NO_URL");
+            return;
+        }
+
+        // Install permission is not needed to DOWNLOAD; we check it before
+        // installing. Asking early would interrupt a download with a settings
+        // detour, so the web layer asks right before installUpdate().
+        final PluginCall savedCall = call;
+
+        getBridge().execute(() -> {
+            try {
+                final NiklocUpdater u = updater();
+                final long[] lastEmit = {0L};
+                File apk = u.download(url, (bytes, total, percent) -> {
+                    // Throttle to ~10 updates/second; progress floods otherwise.
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit[0] < 100 && percent < 100) return;
+                    lastEmit[0] = now;
+                    JSObject data = new JSObject();
+                    data.put("bytes", bytes);
+                    data.put("total", total);
+                    data.put("percent", percent);
+                    notifyListeners("updateProgress", data);
+                });
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("path", apk.getAbsolutePath());
+                ret.put("bytes", apk.length());
+                savedCall.resolve(ret);
+            } catch (Exception e) {
+                JSObject data = new JSObject();
+                data.put("message", e.getMessage());
+                notifyListeners("updateFailed", data);
+                savedCall.reject("Download failed: " + e.getMessage(), "DOWNLOAD_FAILED");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelUpdate(PluginCall call) {
+        updater().cancel();
+        updater().cleanup();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void installUpdate(PluginCall call) {
+        if (!canInstallPackages()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("code", "INSTALL_PERMISSION_REQUIRED");
+            ret.put("requiresInstallPermission", true);
+            call.resolve(ret);
+            return;
+        }
+        doInstall(call);
+    }
+
+    private void doInstall(PluginCall call) {
+        File apk = updater().apkFile();
+        if (!apk.exists() || apk.length() <= 0) {
+            call.reject("No downloaded APK to install. Download it again.", "NO_APK");
+            return;
+        }
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No active activity to launch the installer.", "NO_ACTIVITY");
+            return;
+        }
+
+        try {
+            // FileProvider: the installer is a different process and cannot read
+            // our private cache directly. The authority must match the one the
+            // manifest declares (${applicationId}.fileprovider).
+            Uri uri = FileProvider.getUriForFile(
+                    getContext(),
+                    getContext().getPackageName() + ".fileprovider",
+                    apk);
+
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Do not register the installer as the default handler for apk files.
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+            activity.startActivity(intent);
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("uri", uri.toString());
+            ret.put("bytes", apk.length());
+            call.resolve(ret);
+        } catch (android.content.ActivityNotFoundException e) {
+            updater().cleanup();
+            call.reject("No package installer available on this device.", "NO_INSTALLER");
+        } catch (Exception e) {
+            updater().cleanup();
+            call.reject("Could not launch the installer: " + e.getMessage(), "INSTALL_FAILED");
+        }
+    }
+
+    /** Called by the web layer after the user returns from the settings screen. */
+    @PluginMethod
+    public void resumeInstall(PluginCall call) {
+        if (!canInstallPackages()) {
+            call.reject("Install permission is still not granted.", "INSTALL_PERMISSION_REQUIRED");
+            return;
+        }
+        doInstall(call);
+    }
+
+    @PluginMethod
+    public void cleanupUpdateCache(PluginCall call) {
+        int removed = updater().cleanup();
+        JSObject ret = new JSObject();
+        ret.put("removed", removed);
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    // ---- install-permission helpers --------------------------------------
+    private boolean requiresInstallPermission() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+    }
+
+    private boolean canInstallPackages() {
+        if (!requiresInstallPermission()) return true;
+        try {
+            return getContext().getPackageManager().canRequestPackageInstalls();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // =====================================================================
     // Speech recognition (voice commands) — WebView has no Web Speech API on
     // Android, so the native plugin reproduces it with SpeechRecognizer.
     // Mirrors the web contract: { transcript, confidence, isFinal }.
@@ -560,6 +792,28 @@ public class NiklocPlugin extends Plugin {
     // ---- Silent alarm / panic sensor (lazily created) --------------------
     private NiklocAlarmPlayer alarmPlayer;
     private PanicSensor panicSensor;
+
+    // ---- APK updater ----------------------------------------------------
+    private NiklocUpdater updater;
+
+    /**
+     * Runs as soon as the bridge loads the plugin, i.e. on every app start.
+     * A freshly installed app therefore always starts with an empty update
+     * cache, and a crashed/interrupted download is cleaned up next launch.
+     */
+    @Override
+    public void load() {
+        try {
+            updater().cleanup();
+        } catch (Exception e) {
+            android.util.Log.w("Nikloc", "update cache cleanup failed", e);
+        }
+    }
+
+    private NiklocUpdater updater() {
+        if (updater == null) updater = new NiklocUpdater(getContext());
+        return updater;
+    }
 
     private NiklocAlarmPlayer alarm() {
         if (alarmPlayer == null) alarmPlayer = new NiklocAlarmPlayer(getContext());
@@ -750,6 +1004,10 @@ public class NiklocPlugin extends Plugin {
                 alarmPlayer.stop();
                 alarmPlayer = null;
             }
+        } catch (Exception ignored) {}
+        try {
+            // Never leave an update payload behind when the plugin goes away.
+            if (updater != null) updater.cleanup();
         } catch (Exception ignored) {}
         super.handleOnDestroy();
     }

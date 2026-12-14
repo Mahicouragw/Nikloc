@@ -15,6 +15,7 @@ lock layers behind one clean dashboard:
 | 🆘 **Emergency & Alarm** | Panic trigger → max-volume alarm + live-location alert to trusted contacts. | `DuressService`, `EmergencyService`, native SMS |
 | 📞 **Fake Call** | A realistic incoming-call screen to exit risky situations — by button, from the lock screen, or by saying "fake call". | `FakeCallService` + native ring/overlay |
 | 🔑 **Recovery** | Security question resets a forgotten PIN/pattern. | `RecoveryService` |
+| ⬆️ **Self-cleaning updates** | Checks a `version.json` over HTTPS, downloads the new APK into the app's private cache, opens the system installer, and deletes every trace afterwards. | `Updater` + native `NiklocUpdater` (FileProvider → package installer) |
 
 First-time users **must register their voice** before Voice Lock can be used.
 Multiple authorized voice profiles can be enrolled (toggle in Settings).
@@ -35,6 +36,7 @@ Nikloc/
 │       ├── utils.js          # DOM / string / similarity helpers
 │       ├── app.js            # Dashboard controller (wires UI ↔ services)
 │       ├── lockscreen.js      # PIN pad + pattern canvas + forgot flow
+│       ├── update-ui.js      # Update card + modal wiring
 │       └── services/
 │           ├── capability.js # Device capability detection
 │           ├── biometric.js  # Fingerprint / Face / device credential
@@ -55,7 +57,8 @@ Nikloc/
 │   ├── dist/index.js         # Web implementation (prebuilt)
 │   └── android/              # Java: biometric prompt, speech recognition,
 │                             #       app launcher, device admin, alarm player,
-│                             #       panic (shake) sensor, emergency SMS
+│                             #       panic (shake) sensor, emergency SMS,
+│                             #       self-cleaning APK downloader
 │
 ├── scripts/
 │   ├── build.mjs             # Injects .env → window.__NIKLOC_ENV__
@@ -63,9 +66,11 @@ Nikloc/
 │
 ├── android/                  # Capacitor Android project (COMMITTED — ready to build)
 ├── docs/SETUP.md             # Full setup & APK build guide
+├── docs/version.json         # Sample update manifest (copy + edit)
 ├── .github/workflows/        # CI for build readiness
 ├── capacitor.config.json     # Capacitor app config
 ├── package.json
+├── tests/                    # jsdom suites (`npm test`)
 └── .env.example              # Copy to .env and fill secrets
 ```
 
@@ -125,6 +130,10 @@ npm test
   `plugins/nikloc-plugin/android/src/main/AndroidManifest.xml`.
 - **Device Admin** → enable in system settings for Screen Lock (the app guides
   the user via `openDeviceAdminSettings()`).
+- **In-app updates** → `NIKLOC_UPDATE_MANIFEST_URL` (HTTPS `version.json`),
+  `NIKLOC_UPDATE_CHECK_MINUTES`, `NIKLOC_UPDATE_WIFI_ONLY` in `.env`. Leave the
+  URL empty to disable updates and hide the card entirely. See
+  [docs/SETUP.md §9](docs/SETUP.md).
 
 ---
 
@@ -172,6 +181,37 @@ anything.
   (keystore-backed) remains the real device boundary.
 - The decoy PIN/pattern is checked **after** the real one, so a decoy can never
   shadow the real credential, and a decoy session can never open a protected app.
+- **Updates** are HTTPS-only (enforced in JS *and* Java), refuse any manifest
+  whose `version_code` is **lower** than the installed build (no rollback), and
+  never download without an explicit tap. Even a hostile manifest cannot replace
+  the app: Android itself rejects an APK signed with a different key.
+
+## ⬆️ Updating the app without a store
+
+Nikloc can update itself and **cleans up after itself** — no `update(1).apk`
+pile-ups, no files left in shared storage:
+
+```
+version.json  ──HTTPS──►  compare version_code  ──►  cacheDir/updates/update.apk
+                                                        │  (always overwritten)
+                                                        ▼
+                                       FileProvider ──► Android package installer
+                                                        │
+                                     next app start ──► cache wiped
+```
+
+| Guarantee | How |
+|-----------|-----|
+| One file, always overwritten | destination is hard-coded to `cache/updates/update.apk` |
+| Private, never external storage | `cacheDir` only; `file_paths.xml` exposes just `updates/` |
+| Interrupted downloads can't be installed | written to `.part`, renamed on success only |
+| Nothing survives a restart | `cleanup()` runs in the plugin's `load()` on every app start |
+| No clutter after a failure/cancel | cleanup runs on every error, cancel, and failed install |
+| No silent installs | the OS installer always asks the user to confirm |
+
+Setup (build → host → point `.env` at the manifest) is documented step by step
+in [docs/SETUP.md §9](docs/SETUP.md); [`docs/version.json`](docs/version.json) is
+a ready-to-edit sample manifest.
 
 ## ⚠️ Platform limits (read before promising these features to users)
 

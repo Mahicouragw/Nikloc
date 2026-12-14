@@ -35,7 +35,16 @@ export const Nikloc = registerPlugin('Nikloc', {
     lockScreen: NOT_IMPLEMENTED,
     isDeviceAdminActive: NOT_IMPLEMENTED,
     openDeviceAdminSettings: NOT_IMPLEMENTED,
-    enrollVoice: NOT_IMPLEMENTED
+    enrollVoice: NOT_IMPLEMENTED,
+    getAppVersionInfo: NOT_IMPLEMENTED,
+    getUpdateInfo: NOT_IMPLEMENTED,
+    canInstallUpdates: NOT_IMPLEMENTED,
+    openInstallPermissionSettings: NOT_IMPLEMENTED,
+    downloadUpdate: NOT_IMPLEMENTED,
+    installUpdate: NOT_IMPLEMENTED,
+    resumeInstall: NOT_IMPLEMENTED,
+    cancelUpdate: NOT_IMPLEMENTED,
+    cleanupUpdateCache: NOT_IMPLEMENTED
   })
 });
 

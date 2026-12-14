@@ -277,6 +277,31 @@
       <div class="badge-row" id="safety-badges"></div>
     </section>
 
+    <!-- In-app update -->
+    <section class="card" aria-labelledby="update-title" id="card-update" hidden>
+      <div class="card__head">
+        <h2 id="update-title" class="card__title">⬆️ App Update</h2>
+        <span class="pill" id="update-pill">Idle</span>
+      </div>
+      <p class="card__desc">
+        Checks a version file over HTTPS. Downloads go to the app's private
+        cache and are deleted automatically once installed.
+      </p>
+      <p class="update-version" id="update-version"></p>
+      <div class="update-progress" id="update-progress-wrap" hidden>
+        <div class="update-progress__bar"><span id="update-progress-bar"></span></div>
+        <p class="update-progress__label" id="update-progress-label"></p>
+      </div>
+      <p class="update-note" id="update-note" aria-live="polite"></p>
+      <div class="card__actions">
+        <button class="btn" id="btn-check-update">Check for Updates</button>
+        <button class="btn btn--primary" id="btn-download-update" hidden>Download</button>
+        <button class="btn btn--primary" id="btn-install-update" hidden>Install</button>
+        <button class="btn btn--ghost" id="btn-clean-cache" hidden>Clean Cache</button>
+      </div>
+      <div class="update-changelog" id="update-changelog" hidden></div>
+    </section>
+
     <!-- Global voice listening -->
     <section class="card card--listen" aria-labelledby="listen-title">
       <h2 id="listen-title" class="card__title">🎧 Voice Command</h2>
@@ -309,6 +334,28 @@ nikloc unlock</textarea>
       <div class="modal__actions">
         <button class="btn" data-close>Cancel</button>
         <button class="btn btn--primary" id="reg-start">Start Recording</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update modal (details + install permission) -->
+  <div class="modal" id="modal-update" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+      <h2 id="upd-title">App update</h2>
+      <p class="modal__hint" id="upd-summary"></p>
+      <dl class="update-meta" id="upd-meta"></dl>
+      <ul class="update-changelog__list" id="upd-changelog"></ul>
+      <div class="update-progress" id="upd-progress-wrap" hidden>
+        <div class="update-progress__bar"><span id="upd-progress-bar"></span></div>
+        <p class="update-progress__label" id="upd-progress-label"></p>
+      </div>
+      <p class="update-note" id="upd-note" aria-live="polite"></p>
+      <div class="modal__actions">
+        <button class="btn" data-close>Close</button>
+        <button class="btn btn--ghost" id="upd-permission" hidden>Allow installs</button>
+        <button class="btn btn--ghost" id="upd-cancel" hidden>Cancel</button>
+        <button class="btn btn--primary" id="upd-download">Download update</button>
       </div>
     </div>
   </div>

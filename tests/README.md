@@ -21,7 +21,10 @@ node tests/smoke.mjs   # or run one suite
 | `locked_safety.mjs` | Fake call and emergency alert are usable while locked, and do not unlock anything |
 | `settings.mjs` | Settings modal: safety toggles persist, contacts add/render, decoy PIN, recovery question, device-posture text, arming emergency mode |
 | `router.mjs` | Spoken commands map to the right action ("fake call" is never read as an app launch) |
+| `updater.mjs` | Version comparison (numeric, not lexical), manifest validation, HTTPS-only URLs, **downgrade refusal**, timeout/offline/HTTP-error paths, download → install → permission detour, and that failures/cancels leave **no cached APK** |
+| `update_ui.mjs` | The update card hides itself when unconfigured and fetches nothing; version/changelog render; decoy mode wipes every update element |
 
 These are smoke tests, not proof of security. Real verification still requires a
 device: biometric prompts, the SMS send, volume override under Do Not Disturb,
-and the speech recognizer cannot be exercised in jsdom.
+the speech recognizer, and the real APK download/install cannot be exercised in
+jsdom.

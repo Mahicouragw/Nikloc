@@ -21,6 +21,7 @@ import { EmergencyService } from './services/emergency.js';
 import { DuressService } from './services/duress.js';
 import { FakeCallService } from './services/fakecall.js';
 import { LockScreen } from './lockscreen.js';
+import { UpdateUI } from './update-ui.js';
 import { $, $$, el, toast, uid } from './utils.js';
 import { isNativePlatform, callPlugin, getPlugin } from './capacitor.js';
 
@@ -58,6 +59,7 @@ async function init() {
   bindSafetyControls();
   bindAlarmLifecycle();
   initLockScreen();
+  initUpdates();
   await refreshCapabilities();
   renderAll();
   renderCredentialCard();
@@ -93,6 +95,19 @@ async function init() {
     }
     wasUnlocked = true;
   }, 5000);
+}
+
+// ===========================================================================
+// In-app updates
+// ===========================================================================
+function initUpdates() {
+  // The panel hides itself when no manifest URL is configured, and cleanup()
+  // asks native to delete any APK left over from a previous interrupted run.
+  try {
+    UpdateUI.init();
+  } catch (e) {
+    console.warn('[app] update panel unavailable', e);
+  }
 }
 
 // ===========================================================================
@@ -154,7 +169,9 @@ function enterDecoyMode() {
   // surface is up.
   $('#dashboard').hidden = true;
   ['#voice-badges', '#app-list', '#app-manage-list', '#cred-badges', '#safety-badges',
-   '#contact-list', '#app-picker-list', '#listen-feedback']
+   '#contact-list', '#app-picker-list', '#listen-feedback',
+   // Update card: version numbers and changelog reveal which build is running.
+   '#update-version', '#update-note', '#update-changelog', '#update-progress-wrap']
     .forEach((sel) => {
       const node = $(sel);
       if (node) node.innerHTML = '';

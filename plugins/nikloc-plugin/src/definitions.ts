@@ -169,6 +169,31 @@ export interface NiklocPlugin {
 
   /** Bring the app forward over the lockscreen for the fake-call screen. */
   showFakeCallOverlay(): Promise<{ ok: boolean }>;
+
+  // ---------------------------------------------------------------------
+  // In-app APK update (self-cleaning)
+  // ---------------------------------------------------------------------
+  /** Installed versionName / versionCode read from the APK, not from JS. */
+  getAppVersionInfo(): Promise<AppVersionInfo>;
+  /** Version info + install permission + cache directory state. */
+  getUpdateInfo(): Promise<UpdateInfo>;
+  /** canRequestPackageInstalls() — Android 8+ "Install unknown apps". */
+  canInstallUpdates(): Promise<{ allowed: boolean; requiresPermission: boolean }>;
+  /** Open the system "Install unknown apps" screen for Nikloc. */
+  openInstallPermissionSettings(): Promise<{ opened: boolean; alreadyAllowed?: boolean }>;
+  /**
+   * Download an https APK to cacheDir/updates/update.apk, always overwriting.
+   * Emits `updateProgress` { bytes, total, percent }.
+   */
+  downloadUpdate(options: { url: string }): Promise<DownloadUpdateResult>;
+  /** Launch the package installer for the downloaded APK. */
+  installUpdate(): Promise<InstallUpdateResult>;
+  /** Re-attempt the install after the user granted the permission. */
+  resumeInstall(): Promise<InstallUpdateResult>;
+  /** Abort a download in flight and delete any partial file. */
+  cancelUpdate(): Promise<{ ok: boolean }>;
+  /** Delete every cached update payload. Runs on app start automatically. */
+  cleanupUpdateCache(): Promise<{ ok: boolean; removed: number }>;
 }
 
 declare global {
@@ -178,9 +203,48 @@ declare global {
 }
 
 /** Events the native side emits that the web layer listens for. */
+export interface AppVersionInfo {
+  versionName: string | null;
+  versionCode: number;
+  packageName: string | null;
+}
+
+export interface UpdateInfo extends AppVersionInfo {
+  /** True when the app may launch the package installer right now. */
+  canInstall: boolean;
+  /** True on Android 8+, where the user must grant "Install unknown apps". */
+  requiresInstallPermission: boolean;
+  /** Bytes currently held in cacheDir/updates. */
+  cachedBytes: number;
+  /** Absolute path of cacheDir/updates (private, never on external storage). */
+  cacheDir: string;
+  /** True if a downloaded update.apk is already waiting to install. */
+  cachedFileExists: boolean;
+}
+
+export interface DownloadUpdateResult {
+  ok: boolean;
+  /** Absolute path: <cacheDir>/updates/update.apk */
+  path: string;
+  bytes: number;
+}
+
+export interface InstallUpdateResult {
+  ok: boolean;
+  /** INSTALL_PERMISSION_REQUIRED when the installer must be unlocked first. */
+  code?: string;
+  requiresInstallPermission?: boolean;
+  uri?: string;
+  bytes?: number;
+}
+
 export interface NiklocPluginEvents {
   /** Partial speech transcript while listening. */
   speechPartial: { text: string };
   /** Shake/snatch panic gesture detected. */
   panicTriggered: { source: string; at: number };
+  /** APK download progress. `total`/`percent` are -1 when unknown. */
+  updateProgress: { bytes: number; total: number; percent: number };
+  /** APK download failed (network, disk, cancel). */
+  updateFailed: { message: string | null };
 }

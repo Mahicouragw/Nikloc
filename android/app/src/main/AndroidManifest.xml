@@ -75,6 +75,18 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <!--
+      In-app APK updates.
+        REQUEST_INSTALL_PACKAGES is required to launch the package installer
+        from the app on Android 8.0+. The user must ALSO grant "Install unknown
+        apps" for Nikloc (see canRequestPackageInstalls()); the permission alone
+        is not enough.
+      Play Store note: apps distributed on Google Play may only use this for
+      self-updates when the update also complies with Play policy. For a
+      sideloaded/enterprise build this is the normal path.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Feature flags so Play Store shows correct device compatibility. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
