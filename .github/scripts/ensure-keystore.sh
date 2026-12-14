@@ -68,8 +68,10 @@ fi
 # Fingerprint is public information — print it so every build log proves the
 # key has not changed.
 echo "Signing key fingerprint (SHA-256):"
+# Normalise to uppercase hex WITHOUT colons so it compares directly with the
+# "SHA-256 digest" line printed by apksigner in the workflow.
 FINGERPRINT=$(keytool -list -v -keystore "$KEYSTORE" -storepass "$(grep '^storePassword=' "$PROPS" | cut -d= -f2-)" 2>/dev/null \
-  | grep -m1 'SHA256:' | sed 's/.*SHA256: //')
+  | grep -m1 'SHA256:' | sed 's/.*SHA256: //' | tr -d ': ' | tr 'a-f' 'A-F')
 echo "  $FINGERPRINT"
 echo "$FINGERPRINT" > "$RELEASE_DIR/signing-key.sha256"
 

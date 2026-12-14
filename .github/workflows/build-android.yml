@@ -174,8 +174,9 @@ jobs:
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" > /tmp/certs.txt 2>&1 || { cat /tmp/certs.txt; exit 1; }
           cat /tmp/certs.txt
-          EXPECTED=$(cat release/signing-key.sha256 | tr -d ' ' | tr 'a-f' 'A-F')
-          ACTUAL=$(grep -m1 'SHA-256 digest' /tmp/certs.txt | sed 's/.*SHA-256 digest: //' | tr -d ' ' | tr 'a-f' 'A-F')
+          # Compare as bare uppercase hex: keytool uses colons, apksigner does not.
+          EXPECTED=$(tr -d ': \n' < release/signing-key.sha256 | tr 'a-f' 'A-F')
+          ACTUAL=$(grep -m1 'SHA-256 digest' /tmp/certs.txt | sed 's/.*SHA-256 digest: //' | tr -d ': ' | tr 'a-f' 'A-F')
           echo "Expected: $EXPECTED"
           echo "APK:      $ACTUAL"
           [ "$EXPECTED" = "$ACTUAL" ] || { echo "::error::APK signing certificate does not match release/signing-key.sha256"; exit 1; }
