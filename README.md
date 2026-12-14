@@ -1,5 +1,16 @@
 # 🔐 Nikloc — Multi-Layer Android Security App (Capacitor)
 
+[![Build & Publish APK](https://github.com/Mahicouragw/Nikloc/actions/workflows/build-android.yml/badge.svg)](https://github.com/Mahicouragw/Nikloc/actions/workflows/build-android.yml)
+
+> ### ⬇️ [Download the latest APK](https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk)
+>
+> **`https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk`**
+>
+> One permanent link. Every push to `main` rebuilds the APK and replaces the
+> `latest.apk` asset, so the URL never changes — just share it once.
+> Manifest: [`/releases/latest/download/version.json`](https://github.com/Mahicouragw/Nikloc/releases/latest/download/version.json)
+> · Checksum: [`latest.apk.sha256`](https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk.sha256)
+
 Nikloc is an Android security app, wrapped with **Capacitor**, that combines five
 lock layers behind one clean dashboard:
 
