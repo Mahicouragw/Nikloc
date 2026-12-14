@@ -216,6 +216,12 @@ every installed copy can update itself. Every build is signed with the same
 committed identity ([`release/`](release/README.md)), so updates install over
 older versions. See [docs/SETUP.md §9](docs/SETUP.md) for the release checklist.
 
+> **Installing on a device:** the current build is release-signed
+> (certificate `14CAB370…92A8`). If you installed an earlier **debug-signed**
+> build, uninstall it once — Android rejects a differently-signed APK over an
+> existing app. After that, every future `latest.apk` updates in place, because
+> all of them share this one key.
+
 ## ⬆️ Updating the app without a store
 
 Nikloc can update itself and **cleans up after itself** — no `update(1).apk`

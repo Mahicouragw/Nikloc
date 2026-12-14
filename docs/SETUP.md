@@ -315,6 +315,10 @@ commits it back; every later build reuses the same file, so updates install as
 updates. The workflow verifies the APK's certificate fingerprint against
 `release/signing-key.sha256` on every build.
 
+The committed key fingerprint is `14CAB370781A536973ECC89F8F7B55BA95B10B699316A3AC5E002B630ACE92A8`
+(stored in `release/signing-key.sha256`); the workflow refuses to publish if the
+built APK's certificate differs.
+
 If you prefer keeping the key in GitHub secrets instead, add these (the workflow
 still supports them):
 
