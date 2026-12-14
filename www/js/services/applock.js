@@ -70,10 +70,17 @@ export const AppLockService = {
     const plugin = getPlugin('Nikloc');
     if (plugin && plugin.launchApp) {
       const res = await callPlugin('Nikloc', 'launchApp', { packageName: app.packageName });
-      if (res.ok) return { ok: true, method: 'native' };
+      // The native method resolves { ok, error } for "app not installed", so
+      // check BOTH the transport result and the payload.
+      const payload = res.result || {};
+      if (res.ok && payload.ok !== false) return { ok: true, method: 'native' };
+      const why = payload.error || res.error || '';
       // Not installed? Report so UI can inform the user.
-      if (/not installed|not found|activity/i.test(res.error || '')) {
+      if (/not installed|not found|activity/i.test(why)) {
         return { ok: false, method: 'native', error: 'App not installed on this device.' };
+      }
+      if (res.ok && payload.ok === false) {
+        return { ok: false, method: 'native', error: why || 'Could not launch app.' };
       }
     }
     // Web fallback: open a sensible URL if we know the package's web form.

@@ -53,11 +53,6 @@ public class MainActivity extends BridgeActivity implements LockUiHost {
     }
 
     @Override
-    public void setLockedUi(boolean locked) {
-        setLockedUi(locked, false);
-    }
-
-    @Override
     public void setLockedUi(boolean locked, boolean hardLock) {
         if (getWindow() == null) return;
         runOnUiThread(() -> applyLockedUi(locked, hardLock));
