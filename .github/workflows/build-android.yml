@@ -227,7 +227,18 @@ jobs:
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           cat dist/version.json
 
+      # Always upload the Gradle log so a failure is diagnosable even when the
+      # raw job log is not reachable.
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log
+          path: /tmp/gradle.log
+          if-no-files-found: ignore
+
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: nikloc-apk-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
