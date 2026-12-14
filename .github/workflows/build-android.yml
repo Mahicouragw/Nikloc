@@ -133,6 +133,9 @@ jobs:
             echo "::warning::No signing secrets found - publishing a debug-signed APK."
           fi
 
+      # Compile errors are re-emitted as workflow annotations: raw job logs live
+      # behind a storage host that not every client can reach, annotations can
+      # always be read back through the API.
       - name: Build release APK
         if: steps.signing.outputs.mode == 'release'
         env:
@@ -140,11 +143,35 @@ jobs:
           NIKLOC_KEYSTORE_PASSWORD: ${{ secrets.NIKLOC_KEYSTORE_PASSWORD }}
           NIKLOC_KEY_ALIAS: ${{ secrets.NIKLOC_KEY_ALIAS }}
           NIKLOC_KEY_PASSWORD: ${{ secrets.NIKLOC_KEY_PASSWORD }}
-        run: cd android && chmod +x ./gradlew && ./gradlew assembleRelease --no-daemon
+        run: |
+          set -uo pipefail
+          cd android && chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          STATUS=$?
+          tail -60 /tmp/gradle.log
+          if [ $STATUS -ne 0 ]; then
+            grep -hE "error:|^e: |FAILURE:|What went wrong|Caused by:|Execution failed|Task .* FAILED" /tmp/gradle.log \
+              | head -40 | while IFS= read -r line; do
+                  echo "::error::$(printf '%s' "$line" | tail -c 900)"
+                done
+            exit $STATUS
+          fi
 
       - name: Build debug APK
         if: steps.signing.outputs.mode != 'release'
-        run: cd android && chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
+        run: |
+          set -uo pipefail
+          cd android && chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          STATUS=$?
+          tail -60 /tmp/gradle.log
+          if [ $STATUS -ne 0 ]; then
+            grep -hE "error:|^e: |FAILURE:|What went wrong|Caused by:|Execution failed|Task .* FAILED" /tmp/gradle.log \
+              | head -40 | while IFS= read -r line; do
+                  echo "::error::$(printf '%s' "$line" | tail -c 900)"
+                done
+            exit $STATUS
+          fi
 
       # ---- Package the artifacts ------------------------------------------
       - name: Prepare APK + manifest
