@@ -186,6 +186,24 @@ anything.
   never download without an explicit tap. Even a hostile manifest cannot replace
   the app: Android itself rejects an APK signed with a different key.
 
+## ⬇️ Download the APK
+
+Every push to `main` builds the APK on GitHub Actions and republishes it to one
+rolling release, so this link **never changes** — it always serves the newest
+build:
+
+**https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk**
+
+```
+APK        → https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk
+manifest   → https://github.com/Mahicouragw/Nikloc/releases/latest/download/version.json
+checksum   → https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk.sha256
+```
+
+Because the published `version.json` points at that same permanent `latest.apk`,
+every installed copy can update itself. See
+[docs/SETUP.md §9](docs/SETUP.md) for signing secrets and how to bump a version.
+
 ## ⬆️ Updating the app without a store
 
 Nikloc can update itself and **cleans up after itself** — no `update(1).apk`

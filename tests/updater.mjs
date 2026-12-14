@@ -357,7 +357,10 @@ check('download before check is refused', early.ok === false && calls.length ===
 // 6. Browser (non-native) behaviour
 // ===========================================================================
 setNative(false);
-manifestBody = JSON.stringify(manifestDoc);
+// In a browser there is no native plugin, so the fallback version is
+// CONFIG.appVersion; publish something strictly newer than it.
+const webNewer = { ...manifestDoc, version_name: '1.2', version_code: 3 };
+manifestBody = JSON.stringify(webNewer);
 CONFIG.updateManifestUrl = 'https://example.com/version.json';
 Updater._reset();
 const webCheck = await Updater.check();
@@ -383,6 +386,28 @@ check('formatBytes handles junk', Updater.formatBytes(null) === '0 MB');
 
 CONFIG.updateManifestUrl = originalUrl;
 Updater._reset();
+
+// ===========================================================================
+// 8. Version-drift guard
+// ---------------------------------------------------------------------------
+// The in-app updater compares version_code, so a release that forgets to bump
+// it silently ships "up to date" forever. Keep the Gradle version and the web
+// fallback version in step.
+// ===========================================================================
+{
+  const { readFileSync } = await import('node:fs');
+  const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
+
+  const codeMatch = gradle.match(/versionCode\s+(\d+)/);
+  const nameMatch = gradle.match(/versionName\s+"([^"]+)"/);
+  check('build.gradle declares a versionCode', !!codeMatch);
+  check('build.gradle declares a versionName', !!nameMatch);
+  check('versionCode is at least 2 (updatable from the first public build)',
+    codeMatch && Number(codeMatch[1]) >= 2, codeMatch && codeMatch[1]);
+  check('web fallback version matches build.gradle',
+    nameMatch && nameMatch[1] === CONFIG.appVersion,
+    `${nameMatch && nameMatch[1]} vs ${CONFIG.appVersion}`);
+}
 
 console.log(`\n${pass}/${pass + failed} checks passed`);
 process.exit(failed ? 1 : 0);

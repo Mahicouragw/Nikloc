@@ -285,6 +285,57 @@ the previous volume on stop. DND policy can still block it; the plugin returns a
 
 ## 9. In-app APK updates (self-cleaning)
 
+### Permanent download link (no extra setup)
+
+Every push to `main` (or to an `arena/**` branch) builds the APK on GitHub
+Actions and **replaces** the assets of a single rolling release tagged
+`latest`. That gives you links that never change:
+
+| Purpose | Permanent URL |
+|---------|---------------|
+| **Download the newest APK** | `https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk` |
+| Update manifest (read by the app) | `https://github.com/Mahicouragw/Nikloc/releases/latest/download/version.json` |
+| Checksum | `https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk.sha256` |
+
+* `/releases/latest/download/<asset>` always resolves to the newest release, so
+  the URL stays valid even though the build behind it changes.
+* The workflow writes `version.json` itself: `apk_url` is the permanent
+  `latest.apk` link above, so **every published APK updates itself** with no
+  configuration. `version_name` / `version_code` are read from
+  `android/app/build.gradle`.
+* `latest.apk` is overwritten with `--clobber` on each run — the release keeps
+  exactly one APK asset, so no version pile-up.
+* Pull requests build and run the tests but never publish.
+* Older builds stay in the Actions "Artifacts" tab (30 days) if you need one.
+
+**Signing.** Add these repository secrets (Settings → Secrets → Actions) so the
+APK is release-signed and future updates install cleanly over it:
+
+```bash
+# one-time, on your machine
+keytool -genkey -v -keystore nikloc-release.keystore -alias nikloc \
+  -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 nikloc-release.keystore        # paste as NIKLOC_KEYSTORE_BASE64
+```
+
+| Secret | Value |
+|--------|-------|
+| `NIKLOC_KEYSTORE_BASE64` | `base64 -w0 nikloc-release.keystore` |
+| `NIKLOC_KEYSTORE_PASSWORD` | keystore password |
+| `NIKLOC_KEY_ALIAS` | `nikloc` |
+| `NIKLOC_KEY_PASSWORD` | key password |
+
+Without those secrets the workflow still succeeds but publishes a
+**debug-signed** APK: installable, yet the key changes between runs, so in-app
+updates need a manual uninstall/reinstall. Keep the keystore backed up — losing
+it means the same for every user.
+
+**Bumping a version.** Edit `android/app/build.gradle` (`versionCode` **and**
+`versionName`), commit, push. The workflow republishes `latest.apk` +
+`version.json`; installed apps see the higher `version_code` and offer the
+update. `tests/updater.mjs` fails if `versionCode` is missing or if the web
+fallback version drifts from `versionName`.
+
 Nikloc can update itself without a store: it reads a small `version.json`,
 downloads the new APK into its **private cache**, hands it to Android's package
 installer, and deletes every trace afterwards.

@@ -7,8 +7,10 @@ android {
         applicationId "com.nikloc.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // BUMP the versionCode for every release: the in-app updater compares
+        // it against version.json and refuses anything that is not higher.
+        versionCode 2
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +18,34 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing. Credentials come from environment variables (GitHub
+    // Actions secrets) or from android/gradle.properties — never from git.
+    // Without them the release build is simply unsigned and CI publishes the
+    // debug-signed APK instead, so a build never breaks over a missing key.
+    signingConfigs {
+        release {
+            if (System.getenv("NIKLOC_KEYSTORE_PATH") != null) {
+                storeFile file(System.getenv("NIKLOC_KEYSTORE_PATH"))
+                storePassword System.getenv("NIKLOC_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("NIKLOC_KEY_ALIAS")
+                keyPassword System.getenv("NIKLOC_KEY_PASSWORD")
+            } else if (project.hasProperty("NIKLOC_RELEASE_STORE_FILE")) {
+                storeFile file(project.property("NIKLOC_RELEASE_STORE_FILE"))
+                storePassword project.property("NIKLOC_RELEASE_STORE_PASSWORD")
+                keyAlias project.property("NIKLOC_RELEASE_KEY_ALIAS")
+                keyPassword project.property("NIKLOC_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Only attach the signing config when a keystore was actually provided.
+            if (System.getenv("NIKLOC_KEYSTORE_PATH") != null || project.hasProperty("NIKLOC_RELEASE_STORE_FILE")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

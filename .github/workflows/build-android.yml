@@ -1,16 +1,34 @@
-name: Build Android APK
+name: Build & Publish APK
 
-# Build readiness: on every push/PR this installs deps, injects env, syncs
-# Capacitor, and builds a debug APK (uploaded as an artifact). A release build
-# can reuse the same steps with signing secrets (see docs/SETUP.md §5).
+# Builds the Android APK and publishes a ROLLING release tagged `latest`.
+#
+# Permanent download links (never change, always the newest build):
+#   https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk
+#   https://github.com/Mahicouragw/Nikloc/releases/latest/download/version.json
+#   https://github.com/Mahicouragw/Nikloc/releases/latest/download/latest.apk.sha256
+#
+# Every push to main or arena/** rebuilds and REPLACES those assets, so the
+# links above always serve the most recent successful build. The in-app
+# updater reads version.json from the same place.
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'arena/**']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
 
 jobs:
+  # --------------------------------------------------------------------------
+  # 1. Tests + build (runs for both pushes and pull requests)
+  # --------------------------------------------------------------------------
   build:
     runs-on: ubuntu-latest
     env:
@@ -26,8 +44,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Capacitor 8 targets SDK 36 and uses Gradle 8.14 with the AGP 8.13
-      # toolchain, which needs JDK 21.
+      # Capacitor 8 targets SDK 36 and uses the AGP 8.13 toolchain (JDK 21).
       - name: Set up Java (JDK 21)
         uses: actions/setup-java@v4
         with:
@@ -35,7 +52,7 @@ jobs:
           java-version: 21
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: actions/setup-android@v4
 
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses || true
@@ -43,38 +60,212 @@ jobs:
       - name: Install required SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      # npm ci needs the committed lockfile, which also pins the local
-      # @nikloc/plugin file: dependency.
       - name: Install npm dependencies
         run: npm ci
 
-      # jsdom smoke tests for the security-critical flows (lock gate,
-      # credentials, decoy, emergency, fake call). Fast, no device needed.
+      # Fast headless regression tests. A failing build must never be published.
       - name: Run security smoke tests
         run: npm test
 
-      - name: Inject environment config (build web bundle)
+      - name: Read app version
+        id: version
+        run: |
+          NAME=$(grep -E '^\s*versionName' android/app/build.gradle | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          CODE=$(grep -E '^\s*versionCode' android/app/build.gradle | head -1 | sed -E 's/[^0-9]//g')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Building Nikloc $NAME ($CODE)"
+
+      # Secrets are injected into window.__NIKLOC_ENV__ at build time.
+      # NIKLOC_UPDATE_MANIFEST_URL points at the permanent release manifest so
+      # every published APK can update itself with no extra configuration.
+      - name: Inject environment config
         run: npm run build
         env:
-          # Provide secrets in repo Settings > Secrets to wire voice provider.
           NIKLOC_VOICE_PROXY_URL: ${{ secrets.NIKLOC_VOICE_PROXY_URL }}
           NIKLOC_VOICE_API_URL: ${{ secrets.NIKLOC_VOICE_API_URL }}
+          NIKLOC_VOICE_API_KEY: ${{ secrets.NIKLOC_VOICE_API_KEY }}
           NIKLOC_SPEECH_LANG: ${{ secrets.NIKLOC_SPEECH_LANG }}
+          NIKLOC_ALERT_ENDPOINT: ${{ secrets.NIKLOC_ALERT_ENDPOINT }}
+          NIKLOC_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/version.json
 
-      # The android/ project IS committed to the repo, so we only need to sync
-      # web assets + plugin wiring. (`npx cap add android` is only needed after
-      # deleting android/.)
       - name: Sync Capacitor Android platform
         run: |
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
 
+      # ---- Signing -------------------------------------------------------
+      # Add these 4 repository secrets for stable, updatable builds:
+      #   NIKLOC_KEYSTORE_BASE64    base64 -w0 nikloc-release.keystore
+      #   NIKLOC_KEYSTORE_PASSWORD
+      #   NIKLOC_KEY_ALIAS
+      #   NIKLOC_KEY_PASSWORD
+      # Without them we fall back to a debug-signed build (installable, but the
+      # signing key changes between runs, so in-app updates need a reinstall).
+      - name: Prepare signing key
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.NIKLOC_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/nikloc-release.keystore
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Signed release build."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets found - publishing a debug-signed APK."
+          fi
+
+      - name: Build release APK
+        if: steps.signing.outputs.mode == 'release'
+        env:
+          NIKLOC_KEYSTORE_PATH: /tmp/nikloc-release.keystore
+          NIKLOC_KEYSTORE_PASSWORD: ${{ secrets.NIKLOC_KEYSTORE_PASSWORD }}
+          NIKLOC_KEY_ALIAS: ${{ secrets.NIKLOC_KEY_ALIAS }}
+          NIKLOC_KEY_PASSWORD: ${{ secrets.NIKLOC_KEY_PASSWORD }}
+        run: cd android && chmod +x ./gradlew && ./gradlew assembleRelease --no-daemon
+
       - name: Build debug APK
+        if: steps.signing.outputs.mode != 'release'
         run: cd android && chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
 
-      - name: Upload debug APK
+      # ---- Package the artifacts ------------------------------------------
+      - name: Prepare APK + manifest
+        id: package
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          if [ "$SIGNING_MODE" = "release" ]; then
+            SRC=android/app/build/outputs/apk/release/app-release.apk
+          else
+            SRC=android/app/build/outputs/apk/debug/app-debug.apk
+          fi
+          test -f "$SRC" || { echo "APK not found at $SRC"; exit 1; }
+
+          # `latest.apk` is the permanent asset name: the download URL never changes.
+          cp "$SRC" dist/latest.apk
+          cp "$SRC" "dist/Nikloc-${VERSION_NAME}.apk"
+
+          SIZE=$(stat -c%s dist/latest.apk)
+          SHA256=$(sha256sum dist/latest.apk | cut -d' ' -f1)
+          echo "$SHA256  latest.apk" > dist/latest.apk.sha256
+
+          BASE="https://github.com/${REPO}/releases/latest/download"
+
+          # The manifest the in-app updater fetches. apk_url is the permanent link.
+          python3 - "$VERSION_NAME" "$VERSION_CODE" "$BASE" "$SIZE" "$SHA256" > dist/version.json <<'PY'
+          import json, sys
+          name, code, base, size, sha = sys.argv[1:6]
+          print(json.dumps({
+              "version_name": name,
+              "version_code": int(code),
+              "apk_url": f"{base}/latest.apk",
+              "title": f"Nikloc {name}",
+              "changelog": [
+                  "Built automatically from the latest commit",
+                  "Voice unlock, PIN/pattern, decoy mode, emergency alert, fake call",
+                  "Self-cleaning in-app updater"
+              ],
+              "force_update": False,
+              "size_bytes": int(size),
+              "sha256": sha
+          }, indent=2))
+          PY
+
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          cat dist/version.json
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nikloc-app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: nikloc-apk-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          path: dist/
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            echo "### Nikloc ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Signing | ${{ steps.signing.outputs.mode }} |"
+            echo "| Size | ${{ steps.package.outputs.size }} bytes |"
+            echo "| SHA-256 | \`${{ steps.package.outputs.sha256 }}\` |"
+            echo ""
+            echo "**Permanent download link**"
+            echo ""
+            echo "https://github.com/${{ github.repository }}/releases/latest/download/latest.apk"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # --------------------------------------------------------------------------
+  # 2. Publish the rolling `latest` release (pushes only, never PRs)
+  # --------------------------------------------------------------------------
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+
+          {
+            echo "Automatically built from \`${GITHUB_SHA:0:7}\`."
+            echo ""
+            echo "### Permanent links (always the newest build)"
+            echo ""
+            echo "- **Download APK:** https://github.com/${REPO}/releases/latest/download/latest.apk"
+            echo "- **Update manifest:** https://github.com/${REPO}/releases/latest/download/version.json"
+            echo "- **Checksum:** https://github.com/${REPO}/releases/latest/download/latest.apk.sha256"
+            echo ""
+            echo "The links above never change: every successful build replaces the"
+            echo "assets in this release, and the in-app updater reads \`version.json\`."
+            echo ""
+            echo "Verify the download with:"
+            echo '```bash'
+            echo "sha256sum latest.apk"
+            cat dist/latest.apk.sha256
+            echo '```'
+          } > /tmp/notes.md
+
+          # One rolling release, tagged `latest`, so the /releases/latest/download/
+          # URLs stay valid forever.
+          if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit latest --repo "$REPO" --notes-file /tmp/notes.md
+          else
+            gh release create latest --repo "$REPO" \
+              --title "Nikloc — latest build" \
+              --notes-file /tmp/notes.md
+          fi
+
+          gh release upload latest --repo "$REPO" --clobber dist/latest.apk \
+            dist/latest.apk.sha256 dist/version.json dist/Nikloc-*.apk
+
+          echo "Published. Permanent link:"
+          echo "https://github.com/${REPO}/releases/latest/download/latest.apk"
