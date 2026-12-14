@@ -301,11 +301,35 @@ public class NiklocPlugin extends Plugin {
     // ---------------------------------------------------------------------
     @PluginMethod
     public void openDeviceAdminSettings(PluginCall call) {
-        Intent intent = new Intent();
-        intent.setAction(android.provider.Settings.ACTION_DEVICE_ADMIN_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
-        call.resolve();
+        // These are constants on DevicePolicyManager (Settings has no such
+        // action). The ADD_DEVICE_ADMIN intent opens the system dialog that
+        // activates Nikloc with the policies declared in res/xml/device_admin.xml.
+        Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+        intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent());
+        intent.putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Nikloc uses Device Admin only to lock the screen and enforce a short screen-off timeout.");
+
+        try {
+            Activity activity = getActivity();
+            if (activity != null) {
+                activity.startActivity(intent);
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            // Fall back to the generic device-admin list if the dialog cannot open.
+            try {
+                Intent fallback = new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                call.resolve();
+            } catch (Exception inner) {
+                call.reject("Could not open the device admin settings: " + e.getMessage());
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
