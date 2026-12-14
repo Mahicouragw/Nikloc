@@ -133,9 +133,8 @@ jobs:
             echo "::warning::No signing secrets found - publishing a debug-signed APK."
           fi
 
-      # Compile errors are re-emitted as workflow annotations: raw job logs live
-      # behind a storage host that not every client can reach, annotations can
-      # always be read back through the API.
+      # Failure output is re-emitted as annotations and into the step summary:
+      # raw job logs live behind a storage host that not every client can reach.
       - name: Build release APK
         if: steps.signing.outputs.mode == 'release'
         env:
@@ -146,32 +145,20 @@ jobs:
         run: |
           set -uo pipefail
           cd android && chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          ./gradlew assembleRelease --no-daemon --console=plain --stacktrace > /tmp/gradle.log 2>&1
           STATUS=$?
-          tail -60 /tmp/gradle.log
-          if [ $STATUS -ne 0 ]; then
-            grep -hE "error:|^e: |FAILURE:|What went wrong|Caused by:|Execution failed|Task .* FAILED" /tmp/gradle.log \
-              | head -40 | while IFS= read -r line; do
-                  echo "::error::$(printf '%s' "$line" | tail -c 900)"
-                done
-            exit $STATUS
-          fi
+          bash ../.github/scripts/report-gradle-failure.sh /tmp/gradle.log $STATUS
+          exit $STATUS
 
       - name: Build debug APK
         if: steps.signing.outputs.mode != 'release'
         run: |
           set -uo pipefail
           cd android && chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          ./gradlew assembleDebug --no-daemon --console=plain --stacktrace > /tmp/gradle.log 2>&1
           STATUS=$?
-          tail -60 /tmp/gradle.log
-          if [ $STATUS -ne 0 ]; then
-            grep -hE "error:|^e: |FAILURE:|What went wrong|Caused by:|Execution failed|Task .* FAILED" /tmp/gradle.log \
-              | head -40 | while IFS= read -r line; do
-                  echo "::error::$(printf '%s' "$line" | tail -c 900)"
-                done
-            exit $STATUS
-          fi
+          bash ../.github/scripts/report-gradle-failure.sh /tmp/gradle.log $STATUS
+          exit $STATUS
 
       # ---- Package the artifacts ------------------------------------------
       - name: Prepare APK + manifest
@@ -236,6 +223,28 @@ jobs:
           name: gradle-log
           path: /tmp/gradle.log
           if-no-files-found: ignore
+
+      # Last-resort diagnosis channel: put the log tail in a commit comment,
+      # which is readable through the API even when log/artifact storage is not.
+      - name: Report failure to commit
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          [ -f /tmp/gradle.log ] || exit 0
+          {
+            echo "### Build failed"
+            echo ""
+            echo '```'
+            tail -50 /tmp/gradle.log
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/$REPO/commits/$SHA/comments" -F body=@/tmp/body.md > /dev/null \
+            && echo "Posted failure details as a commit comment." \
+            || echo "::warning::Could not post the commit comment."
 
       - name: Upload APK artifact
         if: success()
