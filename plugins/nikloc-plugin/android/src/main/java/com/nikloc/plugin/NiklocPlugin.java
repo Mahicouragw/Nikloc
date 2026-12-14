@@ -33,6 +33,8 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.getcapacitor.PermissionState;
 
+import java.io.File;
+
 /**
  * Nikloc native plugin.
  *
