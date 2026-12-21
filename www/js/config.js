@@ -67,7 +67,7 @@ const DEFAULT_CONFIG = {
   // ---- In-app updates ------------------------------------------------------
   // Version shown in the UI when the native version cannot be read (browser).
   // Keep in sync with android/app/build.gradle versionName.
-  appVersion: '1.2',
+  appVersion: '1.3',
   // URL of the version manifest (version.json). Empty = update checks disabled,
   // which is the safe default: nothing is fetched until you set this.
   // The manifest must be served over HTTPS and looks like:

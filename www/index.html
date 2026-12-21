@@ -289,30 +289,6 @@
       <div class="badge-row" id="safety-badges"></div>
     </section>
 
-    <!-- In-app update -->
-    <section class="card" aria-labelledby="update-title" id="card-update" hidden>
-      <div class="card__head">
-        <h2 id="update-title" class="card__title">⬆️ App Update</h2>
-        <span class="pill" id="update-pill">Idle</span>
-      </div>
-      <p class="card__desc">
-        Checks a version file over HTTPS. Downloads go to the app's private
-        cache and are deleted automatically once installed.
-      </p>
-      <p class="update-version" id="update-version"></p>
-      <div class="update-progress" id="update-progress-wrap" hidden>
-        <div class="update-progress__bar"><span id="update-progress-bar"></span></div>
-        <p class="update-progress__label" id="update-progress-label"></p>
-      </div>
-      <p class="update-note" id="update-note" aria-live="polite"></p>
-      <div class="card__actions">
-        <button class="btn" id="btn-check-update">Check for Updates</button>
-        <button class="btn btn--primary" id="btn-download-update" hidden>Download</button>
-        <button class="btn btn--primary" id="btn-install-update" hidden>Install</button>
-        <button class="btn btn--ghost" id="btn-clean-cache" hidden>Clean Cache</button>
-      </div>
-      <div class="update-changelog" id="update-changelog" hidden></div>
-    </section>
 
     <!-- Global voice listening -->
     <section class="card card--listen" aria-labelledby="listen-title">
@@ -439,6 +415,33 @@ nikloc unlock</textarea>
         <input type="checkbox" id="set-hard-lock" checked />
       </label>
       <p class="hint" id="set-hard-lock-note">On Android, Hard lock uses screen pinning so the notification shade and Home/Recents are blocked while Nikloc's lock screen is up. Android may ask you to confirm once (unless Nikloc is Device Owner); hold Back + Overview to leave pinning.</p>
+      <hr class="sep" />
+      <h3 class="modal__subtitle">App updates</h3>
+      <p class="hint">Check for the latest signed Nikloc APK. Review the version, then choose Download and Install; Android will ask you to confirm.</p>
+    <!-- In-app update -->
+    <section class="card" aria-labelledby="update-title" id="card-update" hidden>
+      <div class="card__head">
+        <h2 id="update-title" class="card__title">⬆️ App Update</h2>
+        <span class="pill" id="update-pill">Idle</span>
+      </div>
+      <p class="card__desc">
+        Checks a version file over HTTPS. Downloads go to the app's private
+        cache and are deleted automatically once installed.
+      </p>
+      <p class="update-version" id="update-version"></p>
+      <div class="update-progress" id="update-progress-wrap" hidden>
+        <div class="update-progress__bar"><span id="update-progress-bar"></span></div>
+        <p class="update-progress__label" id="update-progress-label"></p>
+      </div>
+      <p class="update-note" id="update-note" aria-live="polite"></p>
+      <div class="card__actions">
+        <button class="btn" id="btn-check-update">Check for Updates</button>
+        <button class="btn btn--primary" id="btn-download-update" hidden>Download</button>
+        <button class="btn btn--primary" id="btn-install-update" hidden>Install</button>
+        <button class="btn btn--ghost" id="btn-clean-cache" hidden>Clean Cache</button>
+      </div>
+      <div class="update-changelog" id="update-changelog" hidden></div>
+    </section>
       <hr class="sep" />
       <h3 class="modal__subtitle">Safety</h3>
 
